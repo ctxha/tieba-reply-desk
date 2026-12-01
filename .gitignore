@@ -1,0 +1,8 @@
+/dist/
+*.csv
+*.xlsx
+!/assets/desk-template.xlsx
+*.exe
+*.zip
+*.pdb
+.vs/
