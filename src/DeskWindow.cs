@@ -11,8 +11,10 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 internal sealed class DeskWindow : Form {
+    const string MissingForumLabel="（吧名缺失）";
     static readonly Color Ink=Color.FromArgb(28,48,59), Teal=Color.FromArgb(8,106,105),
         Muted=Color.FromArgb(76,100,110), Paper=Color.FromArgb(242,246,246), Light=Color.FromArgb(213,225,225);
+    static readonly Dictionary<string,Font> FontCache=new Dictionary<string,Font>();
     readonly TextBox target=new TextBox(), search=new TextBox();
     readonly ComboBox forum=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList};
     readonly CheckBox grades=new CheckBox{Text="核验作者吧等级",Checked=true,AutoSize=true};
@@ -28,10 +30,20 @@ internal sealed class DeskWindow : Form {
     List<ForumView> groups=new List<ForumView>();
     List<string[]> filtered=new List<string[]>();
     List<ForumView> visibleGroups=new List<ForumView>();
-    bool detail, refreshing;
+    bool detail, refreshing, closeAfterCancel;
     CancellationTokenSource active;
     string fileLabel="";
-    static Font Face(float size,bool bold){return new Font("Microsoft YaHei UI",size,bold?FontStyle.Bold:FontStyle.Regular);}
+    static Font Face(float size,bool bold){
+        string key=size.ToString("0.##",System.Globalization.CultureInfo.InvariantCulture)+(bold?"B":"R");
+        Font f;
+        if(!FontCache.TryGetValue(key,out f)) FontCache[key]=f=new Font("Microsoft YaHei UI",size,bold?FontStyle.Bold:FontStyle.Regular);
+        return f;
+    }
+    void SetStatus(string text){
+        if(IsDisposed)return;
+        if(InvokeRequired){try{BeginInvoke((Action)(()=>{if(!IsDisposed)status.Text=text;}));}catch(ObjectDisposedException){}return;}
+        status.Text=text;
+    }
     static Label LabelFor(string text,float size,bool bold) {
         return new Label{Text=text,Font=Face(size,bold),ForeColor=Ink,AutoSize=true,Anchor=AnchorStyles.Left,Margin=new Padding(0)};
     }
@@ -56,14 +68,14 @@ internal sealed class DeskWindow : Form {
     }
     static void RowHeight(TableLayoutPanel t,float h){t.RowStyles.Add(new RowStyle(h==0?SizeType.Percent:SizeType.Absolute,h==0?100:h));}
     public DeskWindow(){
-        Text="贴吧回复工作台";Font=Face(10,false);ForeColor=Ink;BackColor=Paper;
+        Text="贴吧回复工作台（氖猫优化版）";Font=Face(10,false);ForeColor=Ink;BackColor=Paper;
         AutoScaleMode=AutoScaleMode.Dpi;AutoScaleDimensions=new SizeF(96,96);
         StartPosition=FormStartPosition.CenterScreen;ClientSize=new Size(1050,722);MinimumSize=new Size(900,655);
         var root=MakeLayout(1,100);RowHeight(root,72);RowHeight(root,0);RowHeight(root,48);Controls.Add(root);
         var top=MakeLayout(2,100,0);top.BackColor=Ink;top.Padding=new Padding(24,0,23,0);
         var brand=Flow();var mark=new Panel{Size=new Size(35,35),Margin=new Padding(0,0,12,0),BackColor=Color.FromArgb(112,215,196)};
         mark.Paint+=(s,e)=>{using(var pen=new Pen(Ink,3)){e.Graphics.DrawLine(pen,9,11,26,11);e.Graphics.DrawLine(pen,9,17,23,17);e.Graphics.DrawLine(pen,9,23,17,23);}};
-        brand.Controls.Add(mark); var name=LabelFor("贴吧回复工作台",17,true);name.ForeColor=Color.White;brand.Controls.Add(name);
+        brand.Controls.Add(mark); var name=LabelFor("贴吧回复工作台 · 氖猫优化版",17,true);name.ForeColor=Color.White;brand.Controls.Add(name);
         var files=Flow();files.Controls.Add(import);files.Controls.Add(enrich);top.Controls.Add(brand,0,0);top.Controls.Add(files,1,0);root.Controls.Add(top,0,0);
         var body=MakeLayout(1,100);body.Padding=new Padding(22,14,22,10);RowHeight(body,91);RowHeight(body,86);RowHeight(body,52);RowHeight(body,0);root.Controls.Add(body,0,1);
         var collect=MakeLayout(4,100,0,0,0);collect.BackColor=Color.White;collect.Padding=new Padding(15,5,12,7);collect.Margin=new Padding(0,0,0,10);
@@ -105,7 +117,7 @@ internal sealed class DeskWindow : Form {
         onlyMissing.CheckedChanged+=(s,e)=>{if(!refreshing)RefreshTable();};
         table.CellValueNeeded+=CellValue;table.CellDoubleClick+=(s,e)=>Activate(e.RowIndex);
         table.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Enter && table.CurrentRow!=null){e.Handled=true;e.SuppressKeyPress=true;Activate(table.CurrentRow.Index);}};
-        FormClosing+=(s,e)=>{if(active!=null){e.Cancel=true;active.Cancel();}};
+        FormClosing+=(s,e)=>{if(active!=null){closeAfterCancel=true;e.Cancel=true;active.Cancel();SetStatus("正在保存已取得的记录并关闭…");}};
         target.KeyDown+=async(s,e)=>{if(e.KeyCode==Keys.Enter && start.Enabled){e.SuppressKeyPress=true;await Collect();}};
         Shown+=(s,e)=>{Cue(target,"粘贴个人主页链接，或输入百度用户名");Cue(search,"搜索吧名或发言内容");};
         UpdateData();Busy(false);Switch(false);
@@ -129,12 +141,14 @@ internal sealed class DeskWindow : Form {
         string selection=forum.SelectedIndex>0?forum.SelectedItem.ToString():null;
         refreshing=true;forum.BeginUpdate();forum.Items.Clear();forum.Items.Add("全部贴吧");
         foreach(var g in groups.Where(g=>g.Name!=""))forum.Items.Add(g.Name);
+        if(groups.Any(g=>g.Name==""))forum.Items.Add(MissingForumLabel);
         forum.SelectedIndex=selection!=null && forum.Items.IndexOf(selection)>0?forum.Items.IndexOf(selection):0;forum.EndUpdate();refreshing=false;
         excel.Enabled=active==null && data.Count>0;RefreshTable();
     }
     bool ContainsText(string v,string term){return v.IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0;}
     void RefreshTable(){
         string term=search.Text.Trim(),selected=forum.SelectedIndex>0?forum.SelectedItem.ToString():null;
+        if(selected==MissingForumLabel)selected="";
         var set=groups.Where(g=>selected==null||g.Name==selected);
         if(detail) filtered=set.SelectMany(g=>g.Replies).Where(r=>(!onlyMissing.Checked||!Reports.HasGrade(r)) &&
             (ContainsText(r[4],term)||ContainsText(r[6],term)||ContainsText(r[5],term))).ToList();
@@ -148,16 +162,27 @@ internal sealed class DeskWindow : Form {
         if(e.RowIndex<0 || e.ColumnIndex<0)return;
         if(detail && e.RowIndex<filtered.Count){var r=filtered[e.RowIndex];e.Value=new[]{r[4],r[2],Reports.HasGrade(r)?r[8]:"—",r[6],r[9]}[e.ColumnIndex];}
         if(!detail && e.RowIndex<visibleGroups.Count){var g=visibleGroups[e.RowIndex];
-            e.Value=new[]{g.Name==""?"（吧名缺失）":g.Name,g.Replies.Count.ToString(),g.Graded.ToString(),(g.Replies.Count-g.Graded).ToString(),g.Levels==""?"—":g.Levels,g.Latest}[e.ColumnIndex];}
+            e.Value=new[]{g.Name==""?MissingForumLabel:g.Name,g.Replies.Count.ToString(),g.Graded.ToString(),(g.Replies.Count-g.Graded).ToString(),g.Levels==""?"—":g.Levels,g.Latest}[e.ColumnIndex];}
     }
     void Activate(int index){
         if(index<0)return;
-        if(!detail){if(index>=visibleGroups.Count)return;string name=visibleGroups[index].Name;search.Clear();onlyMissing.Checked=false;Switch(true);forum.SelectedItem=name;return;}
+        if(!detail){
+            if(index>=visibleGroups.Count)return;
+            string name=visibleGroups[index].Name;
+            string targetItem=name==""?MissingForumLabel:name;
+            refreshing=true;
+            try{
+                search.Clear();onlyMissing.Checked=false;
+                if(forum.Items.IndexOf(targetItem)>=0)forum.SelectedItem=targetItem;
+            }finally{refreshing=false;}
+            Switch(true);
+            return;
+        }
         if(index>=filtered.Count)return;
         var r=filtered[index];
         using(var dlg=new Form{Text="发言详情",Font=Font,Size=new Size(670,430),MinimumSize=new Size(450,330),StartPosition=FormStartPosition.CenterParent,BackColor=Paper}){
             var layout=MakeLayout(1,100);layout.Padding=new Padding(20);RowHeight(layout,39);RowHeight(layout,31);RowHeight(layout,0);RowHeight(layout,50);
-            var head=LabelFor(r[4]+"   /   "+(Reports.HasGrade(r)?r[8]+" 级":"等级缺失"),13,true);layout.Controls.Add(head,0,0);
+            var head=LabelFor((r[4]==""?MissingForumLabel:r[4])+"   /   "+(Reports.HasGrade(r)?r[8]+" 级":"等级缺失"),13,true);layout.Controls.Add(head,0,0);
             layout.Controls.Add(LabelFor(r[2]+"    "+r[1]+"    "+r[3],9,false),0,1);
             layout.Controls.Add(new TextBox{Text=r[6],ReadOnly=true,Multiline=true,Dock=DockStyle.Fill,ScrollBars=ScrollBars.Vertical,BackColor=Color.White},0,2);
             var link=ButtonFor("打开原帖",true);link.Enabled=Reports.PublicLink(r[7]);link.Click+=(s,e)=>{try{Process.Start(new ProcessStartInfo(r[7]){UseShellExecute=true});}catch(Exception ex){MessageBox.Show(dlg,ex.Message);}};
@@ -188,21 +213,42 @@ internal sealed class DeskWindow : Form {
                 if(save.ShowDialog(this)!=DialogResult.OK)return;
                 string path=save.FileName, grouped=Path.Combine(Path.GetDirectoryName(path),Path.GetFileNameWithoutExtension(path)+"_发言涉及的吧.csv");
                 if(File.Exists(path)||File.Exists(grouped))throw new IOException("同名文件已存在，请选择新文件名。");
-                active=new CancellationTokenSource();Busy(true);status.Text="正在识别账号…";
+                active=new CancellationTokenSource();Busy(true);SetStatus("正在识别账号…");
                 string id=await Feed.Resolve(input,active.Token);int current=1;
                 using(var file=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.Read))
                 using(var writer=new StreamWriter(file,new UTF8Encoding(true))) {
                     var summary=new ForumSummary(grouped,grades.Checked);
+                    var saveWatch=Stopwatch.StartNew();
+                    var uiWatch=Stopwatch.StartNew();
+                    int pagesSinceSave=0;
+                    bool uiDirty=false;
+                    Task pendingSave=Task.FromResult(0);
                     data.Clear();fileLabel=Path.GetFileNameWithoutExtension(path);ResetFilters();UpdateData();Switch(false);
-                    int count=await Feed.Export(id,writer,Feed.Page,(p,n)=>{current=p;status.Text="正在读取第 "+p+" 页，已保存 "+n+" 条回复。";},active.Token,2000,
-                        p=>MessageBox.Show(this,"连续 20 页为空，服务仍提示还有后续数据。继续读取吗？","第 "+p+" 页",MessageBoxButtons.YesNo)==DialogResult.Yes,grades.Checked,
-                        rows=>{foreach(var r in rows){if(!grades.Checked){r[8]="";r[9]="";r[10]="";}data.Add(r);}UpdateData();summary.Add(rows);},
-                        grades.Checked?new PublicGrades((n,f)=>status.Text="第 "+current+" 页，已核验 "+n+" 条，补到等级 "+f+" 条。"):null);
-                    status.Text="采集完成，已保存 "+count+" 条回复。可在右侧导出 Excel。";
+                    Exception caught=null;
+                    try{
+                        int count=await Feed.Export(id,writer,Feed.Page,(p,n)=>{current=p;SetStatus("正在读取第 "+p+" 页，已保存 "+n+" 条回复。");},active.Token,600,
+                            p=>MessageBox.Show(this,"连续 20 页为空，服务仍提示还有后续数据。继续读取吗？","第 "+p+" 页",MessageBoxButtons.YesNo)==DialogResult.Yes,grades.Checked,
+                            rows=>{
+                                foreach(var r in rows){if(!grades.Checked){r[8]="";r[9]="";r[10]="";}data.Add(r);}
+                                summary.Add(rows,false);
+                                pagesSinceSave++;
+                                if(data.Count<=500 || uiWatch.ElapsedMilliseconds>=400){UpdateData();uiWatch.Restart();uiDirty=false;} else uiDirty=true;
+                                if((pagesSinceSave>=10 || saveWatch.ElapsedMilliseconds>=5000) && pendingSave.IsCompleted){
+                                    pagesSinceSave=0;saveWatch.Restart();
+                                    pendingSave=Task.Run(()=>summary.Save());
+                                }
+                            },
+                            grades.Checked?new PublicGrades((n,f)=>SetStatus("第 "+current+" 页，已核验 "+n+" 条，补到等级 "+f+" 条。"),3):null);
+                        SetStatus("采集完成，已保存 "+count+" 条回复。可在右侧导出 Excel。");
+                    }catch(Exception ex){caught=ex;}
+                    try{await pendingSave;}catch{}
+                    await Task.Run(()=>summary.Save());
+                    if(uiDirty)UpdateData();
+                    if(caught!=null)System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(caught).Throw();
                 }
             }
-        }catch(OperationCanceledException){status.Text=active!=null && active.IsCancellationRequested?"采集已停止，已保存的数据可继续查看和导出。":"请求超时，已保存的数据可继续查看和导出。";}
-        catch(Exception ex){status.Text="采集未完成。"+ex.Message;}
+        }catch(OperationCanceledException){SetStatus(active!=null && active.IsCancellationRequested?"采集已停止，已保存的数据可继续查看和导出。":"请求超时，已保存的数据可继续查看和导出。");}
+        catch(Exception ex){SetStatus("采集未完成。"+ex.Message);}
         finally{EndTask();}
     }
     async Task Recheck(){
@@ -216,18 +262,24 @@ internal sealed class DeskWindow : Form {
                 if(source.EndsWith(suffix)){string sibling=source.Substring(0,source.Length-suffix.Length)+".csv";if(File.Exists(sibling))source=sibling;}
                 dst.InitialDirectory=Path.GetDirectoryName(source);dst.FileName=Path.GetFileNameWithoutExtension(source)+"_按吧统计_"+DateTime.Now.ToString("HHmmss")+".csv";
                 if(dst.ShowDialog(this)!=DialogResult.OK)return;
-                active=new CancellationTokenSource();Busy(true);status.Text="正在读取已有明细…";
-                var checker=grades.Checked?new PublicGrades((n,f)=>status.Text="已核验 "+n+" 条原帖，补到等级 "+f+" 条。"):null;
+                if(File.Exists(dst.FileName))throw new IOException("同名文件已存在，请选择新文件名。");
+                active=new CancellationTokenSource();Busy(true);SetStatus("正在读取已有明细…");
+                var checker=new PublicGrades((n,f)=>SetStatus("已核验 "+n+" 条原帖，补到等级 "+f+" 条。"),3);
                 int count=await ForumSummary.Rebuild(source,dst.FileName,checker,active.Token);
                 LoadLocal(dst.FileName);
-                status.Text=(active.IsCancellationRequested?"已停止核验，":"已完成，")+"已整理 "+count+" 条回复。统计表已保存。";
+                SetStatus((active.IsCancellationRequested?"已停止核验，":"已完成，")+"已整理 "+count+" 条回复。统计表已保存。");
             }
-        }catch(Exception ex){status.Text="整理未完成。"+ex.Message;}
+        }catch(Exception ex){SetStatus("整理未完成。"+ex.Message);}
         finally{EndTask();}
     }
-    void EndTask(){if(active!=null)active.Dispose();active=null;Busy(false);}
+    void EndTask(){
+        if(active!=null)active.Dispose();
+        active=null;Busy(false);
+        if(closeAfterCancel){closeAfterCancel=false;if(!IsDisposed)BeginInvoke((Action)Close);}
+    }
     [STAThread] public static void Main(string[] args){
-        System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;
+        System.Net.ServicePointManager.SecurityProtocol|=System.Net.SecurityProtocolType.Tls12;
+        System.Net.ServicePointManager.DefaultConnectionLimit=16;
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
         var window=new DeskWindow();if(args.Length==1 && File.Exists(args[0])){try{window.LoadLocal(args[0]);}catch(Exception ex){window.status.Text=ex.Message;}}
         Application.Run(window);

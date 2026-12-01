@@ -20,7 +20,7 @@ internal sealed class ForumView {
 internal static class Reports {
     public static bool HasGrade(string[] r) { int n; return int.TryParse(r[8],out n) && n>0; }
     public static List<ForumView> Groups(IEnumerable<string[]> data) {
-        return data.GroupBy(r=>r[4]).Select(g=>new ForumView {
+        return data.GroupBy(r=>r[4].Trim()).Select(g=>new ForumView {
             Name=g.Key, Replies=g.OrderByDescending(r=>r[2],StringComparer.Ordinal).ThenBy(r=>r[0]).ToList(),
             Graded=g.Count(HasGrade), Latest=g.Max(r=>r[2]),
             Levels=String.Join("、",g.Where(HasGrade).Select(r=>int.Parse(r[8])).Distinct().OrderBy(n=>n))
@@ -47,7 +47,8 @@ internal static class Reports {
             while(!p.EndOfData) {
                 var v=p.ReadFields();
                 if(v==null || v.Length!=h.Length) throw new InvalidDataException("CSV 行列数与表头不一致。");
-                var row=indices.Select(i=>i<0?"":v[i]).ToArray();
+                var row=indices.Select(i=>i<0?"":Feed.UnescapeCsv(v[i])).ToArray();
+                if(grouped && row[4]=="（吧名缺失）") row[4]="";
                 if(String.IsNullOrWhiteSpace(row[0])) throw new InvalidDataException("存在缺少回复 ID 的记录。");
                 if(seen.Add(row[0])) rows.Add(row);
             }

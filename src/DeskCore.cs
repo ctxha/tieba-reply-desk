@@ -1,7 +1,7 @@
 ﻿using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Drawing;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -13,16 +13,26 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Web;
 using System.Web.Script.Serialization;
-using System.Windows.Forms;
 using Map = System.Collections.Generic.Dictionary<string, object>;
 
 internal static class Feed
 {
     private const string Site = "https://tieba.baidu.com";
-    private static readonly HttpClient Http = new HttpClient(new HttpClientHandler {
-        UseCookies = false, AllowAutoRedirect = false,
-        AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
-    }) { Timeout = TimeSpan.FromSeconds(25) };
+    internal const string BrowserUserAgent =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+    private static readonly HttpClient Http = CreateHttpClient(25);
+
+    private static HttpClient CreateHttpClient(int timeoutSeconds)
+    {
+        var client = new HttpClient(new HttpClientHandler {
+            UseCookies = false, AllowAutoRedirect = false,
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
+        }) { Timeout = TimeSpan.FromSeconds(timeoutSeconds) };
+        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", BrowserUserAgent);
+        client.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "application/json, text/plain, */*");
+        client.DefaultRequestHeaders.TryAddWithoutValidation("Accept-Language", "zh-CN,zh;q=0.9");
+        return client;
+    }
 
     internal static string Field(Map data, string name)
     {
@@ -41,13 +51,36 @@ internal static class Feed
     }
     private static async Task<Map> Read(string url, CancellationToken token)
     {
-        using (var response = await Http.GetAsync(url, token)) {
-            if ((int)response.StatusCode == 429 || (int)response.StatusCode == 403)
-                throw new IOException("贴吧限制了访问（HTTP " + (int)response.StatusCode + "），请稍后再试。");
-            response.EnsureSuccessStatusCode();
-            var body = (await response.Content.ReadAsStringAsync()).TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
-            if (!body.StartsWith("{")) throw new IOException("贴吧返回了验证页面或其他非数据页面。");
-            return Parse(body);
+        int[] retryDelays = { 1500, 3500 };
+        for (int attempt = 0; ; attempt++) {
+            int delayMs = 0;
+            try {
+                using (var response = await Http.GetAsync(url, token)) {
+                    int status = (int)response.StatusCode;
+                    if (status == 429 || status >= 500) {
+                        if (attempt < retryDelays.Length) {
+                            delayMs = retryDelays[attempt];
+                        } else if (status == 429) {
+                            throw new IOException("贴吧限制了访问（HTTP 429），请稍后再试。");
+                        }
+                    }
+                    if (delayMs == 0) {
+                        if (status == 403)
+                            throw new IOException("贴吧限制了访问（HTTP 403），请稍后再试。");
+                        response.EnsureSuccessStatusCode();
+                        var body = (await response.Content.ReadAsStringAsync()).TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
+                        if (!body.StartsWith("{")) throw new IOException("贴吧返回了验证页面或其他非数据页面。");
+                        return Parse(body);
+                    }
+                }
+            } catch (HttpRequestException) {
+                if (attempt >= retryDelays.Length) throw;
+                delayMs = retryDelays[attempt];
+            } catch (OperationCanceledException) {
+                if (token.IsCancellationRequested || attempt >= retryDelays.Length) throw;
+                delayMs = retryDelays[attempt];
+            }
+            if (delayMs > 0) await Task.Delay(delayMs, token);
         }
     }
     internal static string[] Target(string input)
@@ -94,8 +127,9 @@ internal static class Feed
     }
     private static string Body(Map post)
     {
+        if (post == null) return "";
         var parts = post.ContainsKey("content") ? post["content"] as IList : null;
-        if (parts == null) throw new IOException("回复正文格式有变化。");
+        if (parts == null) return "";
         var text = new StringBuilder();
         foreach (var item in parts) {
             var part = item as Map;
@@ -144,8 +178,7 @@ internal static class Feed
             batch.PageKeys.Add(type + "/" + tid + "/" + pid);
             if (type == "1" || Field(thread,"is_deleted") == "1" ||
                 new[]{"1","true"}.Contains(Field(row,"private").ToLowerInvariant())) continue;
-            if ((type != "2" && type != "3") || !PositiveId(tid) || !PositiveId(pid))
-                throw new IOException("遇到无法识别的回复类型或编号。");
+            if ((type != "2" && type != "3") || !PositiveId(tid) || !PositiveId(pid)) continue;
             var author = Child(post,"author");
             var owner = Portrait(Field(author,"portrait"));
             if (owner == "") throw new IOException("贴吧没有返回回复作者，无法核对账号。");
@@ -154,7 +187,7 @@ internal static class Feed
             if (priv != "" && priv != "0" && priv != "1") throw new IOException("该账号的发言列表未公开。");
             long seconds;
             string date = Int64.TryParse(Field(post,"time"),out seconds) && seconds > 0
-                ? new DateTime(1970,1,1).AddSeconds(seconds).AddHours(8).ToString("yyyy-MM-dd HH:mm:ss") : "";
+                ? new DateTime(1970,1,1).AddSeconds(seconds).AddHours(8).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) : "";
             string parent = Field(post,"quote_id");
             var url = Site + "/p/" + tid + "?pid=" + pid + "#" + pid;
             if (type == "3" && PositiveId(parent)) url = Site + "/p/" + tid + "?pid=" + parent + "&cid=" + pid + "#" + pid;
@@ -170,16 +203,25 @@ internal static class Feed
     }
     internal static string Csv(IEnumerable<string> values)
     {
-        return String.Join(",", values.Select(s => {
+        return String.Join(",", values.Select(raw => {
+            string s = raw ?? "";
             string trimmed = s.TrimStart();
             if (trimmed.Length > 0 && "=+-@".IndexOf(trimmed[0]) >= 0) s = "'" + s;
             return "\"" + s.Replace("\"","\"\"") + "\"";
         }));
     }
+    internal static string UnescapeCsv(string s)
+    {
+        if (!String.IsNullOrEmpty(s) && s[0] == '\'') {
+            string rest = s.Substring(1).TrimStart();
+            if (rest.Length > 0 && "=+-@".IndexOf(rest[0]) >= 0) return s.Substring(1);
+        }
+        return s ?? "";
+    }
 
     internal static async Task<int> Export(string id, TextWriter file,
         Func<string,int,CancellationToken,Task<Map>> fetch, Action<int,int> progress,
-        CancellationToken token, int interval = 2000, Func<int,bool> continueEmpty = null,
+        CancellationToken token, int interval = 600, Func<int,bool> continueEmpty = null,
         bool includeLevel = true, Action<List<string[]>> savedPage = null, PublicGrades grades = null)
     {
         var ids = new HashSet<string>();
@@ -194,6 +236,7 @@ internal static class Feed
             token.ThrowIfCancellationRequested();
             progress(page,ids.Count);
             var batch = Extract(await fetch(id, page, token),id);
+            var afterFetch = Stopwatch.StartNew();
             empty = batch.PageKeys.Count == 0 ? empty + 1 : 0;
             if (empty >= 20 && batch.More) {
                 if (continueEmpty == null || !continueEmpty(page))
@@ -211,7 +254,8 @@ internal static class Feed
             if (savedPage != null && added.Count > 0) savedPage(added);
             token.ThrowIfCancellationRequested();
             if (!batch.More) return ids.Count;
-            await Task.Delay(interval,token);
+            int waitMs = interval - (int)afterFetch.ElapsedMilliseconds;
+            if (waitMs > 0) await Task.Delay(waitMs,token);
         }
     }
 }
@@ -278,14 +322,36 @@ internal sealed class ProtoFields
 
 internal sealed class PublicGrades
 {
-    static readonly HttpClient Client=new HttpClient(new HttpClientHandler {UseCookies=false,AllowAutoRedirect=false,
-        AutomaticDecompression=DecompressionMethods.GZip|DecompressionMethods.Deflate})
-        {Timeout=TimeSpan.FromSeconds(15), MaxResponseContentBufferSize=8*1024*1024};
+    private const int MaxProbesPerForum = 6;
+    private const int DispatchSpacingMs = 180;
+    sealed class CachedGrade { public string Grade; public string VerifiedAt; }
+    static readonly HttpClient Client = CreateClient();
+    static HttpClient CreateClient() {
+        var client = new HttpClient(new HttpClientHandler {
+            UseCookies = false, AllowAutoRedirect = false,
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
+        }) { Timeout = TimeSpan.FromSeconds(12), MaxResponseContentBufferSize = 8 * 1024 * 1024 };
+        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", Feed.BrowserUserAgent);
+        return client;
+    }
+    readonly object sync = new object();
     readonly Action<int,int> report;
+    readonly int maxConcurrency;
+    readonly Dictionary<string, CachedGrade> forumCache = new Dictionary<string, CachedGrade>(StringComparer.Ordinal);
+    readonly Dictionary<string, int> forumMisses = new Dictionary<string, int>(StringComparer.Ordinal);
+    readonly Dictionary<string, string> forumMissReason = new Dictionary<string, string>(StringComparer.Ordinal);
+    DateTime nextSlotUtc = DateTime.MinValue;
     string paused;
     int checkedRows, found, networkFailures;
-    public int Found { get { return found; } }
-    public PublicGrades(Action<int,int> progress=null) { report=progress; }
+    public int Found { get { lock (sync) return found; } }
+    public PublicGrades(Action<int,int> progress = null, int concurrency = 3) {
+        report = progress;
+        maxConcurrency = Math.Max(1, Math.Min(6, concurrency));
+    }
+    static string NowBeijing() {
+        return DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8))
+            .ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+    }
     internal static string Match(byte[] body,ulong tid,ulong pid,bool nested,string[] row,string portrait) {
         var root=new ProtoFields(body);
         var error=root.Child(1);
@@ -296,7 +362,7 @@ internal sealed class PublicGrades
             return "原帖未提供回复（服务代码 "+error.Number(1)+"）";
         }
         var data=root.Child(2);
-        if(data.Child(5).Number(1)!=tid || data.Child(6).Text(2)!=row[4])
+        if(data.Child(5).Number(1)!=tid || data.Child(6).Text(2)!=row[4].Trim())
             return "未核实到相同的原帖和贴吧";
         foreach(var item in data.Children(nested?4:3)) {
             if(item.Number(1)!=pid) continue;
@@ -310,8 +376,7 @@ internal sealed class PublicGrades
             ulong grade=author.Number(23);
             if(grade==0 || grade>Int32.MaxValue) return "原帖未提供有效的吧等级";
             row[8]=grade.ToString(CultureInfo.InvariantCulture);
-            return "公开原帖作者等级，复核于 " + DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8))
-                .ToString("yyyy-MM-dd HH:mm:ss",CultureInfo.InvariantCulture) + "（北京时间）";
+            return "公开原帖作者等级，复核于 " + NowBeijing() + "（北京时间）";
         }
         return "原帖中未找到该回复 ID";
     }
@@ -321,46 +386,175 @@ internal sealed class PublicGrades
             !url.AbsolutePath.StartsWith("/p/") || !UInt64.TryParse(url.AbsolutePath.Substring(3),out tid) ||
             !UInt64.TryParse(row[0],out pid) || pid==0 || tid==0) return "缺少可核实的帖子或回复编号";
         bool nested=row[1]=="楼中楼";
-        using(var msg=new HttpRequestMessage(HttpMethod.Post,"https://tiebac.baidu.com/c/f/pb/floor?cmd=302002")) {
-            var prefix=Encoding.ASCII.GetBytes("---*endfield-\r\nContent-Disposition: form-data; name=\"data\"; filename=\"file\"\r\n\r\n");
-            var suffix=Encoding.ASCII.GetBytes("\r\n---*endfield---\r\n");
-            msg.Content=new ByteArrayContent(prefix.Concat(ProtoFields.FloorRequest(tid,pid,nested)).Concat(suffix).ToArray());
-            msg.Content.Headers.TryAddWithoutValidation("Content-Type","multipart/form-data; boundary=-*endfield-");
-            msg.Headers.Add("x_bd_data_type","protobuf");
-            using(var res=await Client.SendAsync(msg,token)) {
-                int status=(int)res.StatusCode;
-                if(status==403 || status==429 || status==401 || (status>=300 && status<400)) {
-                    paused="原帖访问受限（HTTP "+status+"），本次已停止查询等级";
-                    return paused;
+        var payload = ProtoFields.FloorRequest(tid,pid,nested);
+        var prefix=Encoding.ASCII.GetBytes("---*endfield-\r\nContent-Disposition: form-data; name=\"data\"; filename=\"file\"\r\n\r\n");
+        var suffix=Encoding.ASCII.GetBytes("\r\n---*endfield---\r\n");
+        var bodyBytes = prefix.Concat(payload).Concat(suffix).ToArray();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            bool retry = false;
+            try {
+                using(var msg=new HttpRequestMessage(HttpMethod.Post,"https://tiebac.baidu.com/c/f/pb/floor?cmd=302002")) {
+                    msg.Content=new ByteArrayContent(bodyBytes);
+                    msg.Content.Headers.TryAddWithoutValidation("Content-Type","multipart/form-data; boundary=-*endfield-");
+                    msg.Headers.Add("x_bd_data_type","protobuf");
+                    using(var res=await Client.SendAsync(msg,token).ConfigureAwait(false)) {
+                        int status=(int)res.StatusCode;
+                        if(status==403 || status==429 || status==401 || (status>=300 && status<400)) {
+                            string msgPaused="原帖访问受限（HTTP "+status+"），本次已停止查询等级";
+                            lock (sync) { if (paused == null) paused = msgPaused; return paused; }
+                        }
+                        if (status >= 500 && attempt == 0) {
+                            retry = true;
+                        } else {
+                            res.EnsureSuccessStatusCode();
+                            byte[] raw=await res.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+                            if(raw.Length==0) return "原帖未返回数据";
+                            if(raw[0]=='<' || (res.Content.Headers.ContentType!=null && res.Content.Headers.ContentType.MediaType=="text/html")) {
+                                string msgPaused="原帖返回验证或跳转页面，本次已停止查询等级";
+                                lock (sync) { if (paused == null) paused = msgPaused; return paused; }
+                            }
+                            return Match(raw,tid,pid,nested,row,portrait);
+                        }
+                    }
                 }
-                res.EnsureSuccessStatusCode();
-                byte[] raw=await res.Content.ReadAsByteArrayAsync();
-                if(raw.Length==0) return "原帖未返回数据";
-                if(raw[0]=='<' || (res.Content.Headers.ContentType!=null && res.Content.Headers.ContentType.MediaType=="text/html")) {
-                    paused="原帖返回验证或跳转页面，本次已停止查询等级"; return paused;
-                }
-                return Match(raw,tid,pid,nested,row,portrait);
+            } catch (HttpRequestException) {
+                if (attempt == 0) retry = true; else throw;
+            } catch (OperationCanceledException) {
+                if (!token.IsCancellationRequested && attempt == 0) retry = true; else throw;
             }
+            if (retry) await Task.Delay(600, token).ConfigureAwait(false);
+        }
+        return "访问原帖时发生网络错误";
+    }
+    static string CacheKey(string[] row, string portrait) {
+        string forum = row[4].Trim();
+        if (forum.Length == 0) return null;
+        string authorKey = !String.IsNullOrEmpty(portrait) ? portrait : row[3].Trim();
+        return authorKey.Length == 0 ? null : authorKey + "\0" + forum;
+    }
+    void ReportProgress() {
+        if (report == null) return;
+        int c, f;
+        lock (sync) { c = checkedRows; f = found; }
+        report(c, f);
+    }
+    async Task WaitDispatchSlot(CancellationToken token) {
+        int delayMs = 0;
+        lock (sync) {
+            var now = DateTime.UtcNow;
+            if (nextSlotUtc > now) delayMs = (int)(nextSlotUtc - now).TotalMilliseconds;
+            nextSlotUtc = (nextSlotUtc > now ? nextSlotUtc : now).AddMilliseconds(DispatchSpacingMs);
+        }
+        if (delayMs > 0) await Task.Delay(delayMs, token).ConfigureAwait(false);
+    }
+    async Task FillGroup(string cacheKey, List<string[]> groupRows, string portrait, CancellationToken token) {
+        foreach (var row in groupRows) {
+            if (token.IsCancellationRequested) { row[9] = "已停止，尚未核验原帖"; continue; }
+            CachedGrade hit = null;
+            string currentPaused = null;
+            string skippedReason = null;
+            lock (sync) {
+                currentPaused = paused;
+                if (cacheKey != null) {
+                    forumCache.TryGetValue(cacheKey, out hit);
+                    int misses;
+                    if (hit == null && forumMisses.TryGetValue(cacheKey, out misses) && misses >= MaxProbesPerForum)
+                        forumMissReason.TryGetValue(cacheKey, out skippedReason);
+                }
+            }
+            if (hit != null) {
+                row[8] = hit.Grade;
+                row[9] = "公开原帖作者等级（同吧复用，复核于 " + hit.VerifiedAt + " 北京时间）";
+                lock (sync) { checkedRows++; found++; }
+                ReportProgress();
+                continue;
+            }
+            if (currentPaused != null) { row[9] = currentPaused; continue; }
+            if (skippedReason != null) {
+                row[9] = skippedReason + "（同吧已跳过重复核验）";
+                lock (sync) { checkedRows++; }
+                ReportProgress();
+                continue;
+            }
+            bool countMiss = false;
+            try {
+                await WaitDispatchSlot(token).ConfigureAwait(false);
+                lock (sync) { currentPaused = paused; }
+                if (currentPaused != null) { row[9] = currentPaused; continue; }
+                string verifiedAt = NowBeijing();
+                row[9] = await Lookup(row, portrait, token).ConfigureAwait(false);
+                lock (sync) {
+                    networkFailures = 0;
+                    if (row[8] != "") {
+                        if (cacheKey != null) forumCache[cacheKey] = new CachedGrade { Grade = row[8], VerifiedAt = verifiedAt };
+                    } else if (paused == null) {
+                        countMiss = true;
+                    }
+                }
+            } catch (OperationCanceledException) {
+                row[9] = token.IsCancellationRequested ? "已停止，尚未核验原帖" : "原帖查询超时";
+                if (!token.IsCancellationRequested) lock (sync) { networkFailures++; }
+            } catch (UnauthorizedAccessException ex) {
+                lock (sync) { if (paused == null) paused = ex.Message; row[9] = paused; }
+            } catch (HttpRequestException) {
+                row[9] = "访问原帖时发生网络错误";
+                lock (sync) { networkFailures++; }
+            } catch (InvalidDataException) {
+                row[9] = "原帖未返回可识别的回复数据";
+                lock (sync) { networkFailures++; }
+            }
+            lock (sync) {
+                if (networkFailures >= 4 && paused == null) paused = "原帖查询连续失败，本次已暂停核验";
+                if (countMiss && cacheKey != null) {
+                    int misses;
+                    forumMisses.TryGetValue(cacheKey, out misses);
+                    forumMisses[cacheKey] = misses + 1;
+                    forumMissReason[cacheKey] = row[9];
+                }
+                if (!token.IsCancellationRequested) {
+                    checkedRows++;
+                    if (row[8] != "") found++;
+                }
+            }
+            ReportProgress();
         }
     }
     public async Task Fill(IEnumerable<string[]> rows,string portrait,CancellationToken token) {
-        foreach(var row in rows) {
-            if(row.Length<11 || row[8]!="") continue;
-            if(token.IsCancellationRequested) { row[9]="已停止，尚未核验原帖"; continue; }
-            if(paused!=null) { row[9]=paused; continue; }
-            try {
-                if(checkedRows>0) await Task.Delay(800,token);
-                row[9]=await Lookup(row,portrait,token);
-                networkFailures=0;
-            } catch(OperationCanceledException) {
-                row[9]=token.IsCancellationRequested ? "已停止，尚未核验原帖" : "原帖查询超时"; networkFailures++;
-            } catch(UnauthorizedAccessException ex) { paused=ex.Message; row[9]=paused;
-            } catch(HttpRequestException) { row[9]="访问原帖时发生网络错误"; networkFailures++;
-            } catch(InvalidDataException) { row[9]="原帖未返回可识别的回复数据"; networkFailures++; }
-            if(networkFailures>=3) paused="原帖查询连续失败，本次已暂停核验";
-            checkedRows++;
-            if(row[8]!="") found++;
-            if(report!=null) report(checkedRows,found);
+        var pending = new List<string[]>();
+        foreach (var row in rows) {
+            if (row.Length < 11 || row[8] != "") continue;
+            pending.Add(row);
+        }
+        if (pending.Count == 0) return;
+        var groups = new List<KeyValuePair<string, List<string[]>>>();
+        var groupIndex = new Dictionary<string, List<string[]>>(StringComparer.Ordinal);
+        foreach (var row in pending) {
+            string key = CacheKey(row, portrait);
+            if (key == null) {
+                groups.Add(new KeyValuePair<string, List<string[]>>(null, new List<string[]> { row }));
+                continue;
+            }
+            List<string[]> bucket;
+            if (!groupIndex.TryGetValue(key, out bucket)) {
+                bucket = new List<string[]>();
+                groupIndex[key] = bucket;
+                groups.Add(new KeyValuePair<string, List<string[]>>(key, bucket));
+            }
+            bucket.Add(row);
+        }
+        using (var gate = new SemaphoreSlim(maxConcurrency, maxConcurrency)) {
+            var tasks = groups.Select(async pair => {
+                var ordered = pair.Value.Count > 1
+                    ? pair.Value.OrderBy(r => r[1] == "楼中楼" ? 1 : 0).ToList()
+                    : pair.Value;
+                await gate.WaitAsync().ConfigureAwait(false);
+                try {
+                    await FillGroup(pair.Key, ordered, portrait, token).ConfigureAwait(false);
+                } finally {
+                    gate.Release();
+                }
+            }).ToArray();
+            await Task.WhenAll(tasks).ConfigureAwait(false);
         }
     }
 }
@@ -369,23 +563,35 @@ internal sealed class ForumSummary
 {
     private readonly string path;
     private readonly bool includeLevel;
+    private readonly object stateLock = new object();
+    private readonly object fileLock = new object();
     private readonly Dictionary<string,List<string[]>> forums = new Dictionary<string,List<string[]>>(StringComparer.Ordinal);
-    public int Count { get { return forums.Count - (forums.ContainsKey("") ? 1 : 0); } }
+    public int Count { get { lock (stateLock) return forums.Count - (forums.ContainsKey("") ? 1 : 0); } }
     public ForumSummary(string path, bool includeLevel = true)
     {
         this.path = path;
         this.includeLevel = includeLevel;
         using (var stream = new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.Read))
-        using (var writer = new StreamWriter(stream,new UTF8Encoding(true))) Write(writer);
+        using (var writer = new StreamWriter(stream,new UTF8Encoding(true))) Write(writer, Snapshot());
     }
-    private void Write(TextWriter writer)
+    private List<KeyValuePair<string, List<string[]>>> Snapshot()
+    {
+        lock (stateLock) {
+            return forums
+                .OrderByDescending(p => p.Value.Count)
+                .ThenBy(p => p.Key, StringComparer.Ordinal)
+                .Select(p => new KeyValuePair<string, List<string[]>>(p.Key, p.Value.Select(r => (string[])r.Clone()).ToList()))
+                .ToList();
+        }
+    }
+    private void Write(TextWriter writer, List<KeyValuePair<string, List<string[]>>> ordered)
     {
         var headings = new List<string>{"发言涉及的吧","该吧回复数（仅首行）","发言内容"};
         if (includeLevel) headings.AddRange(new[]{"公开作者等级","等级说明"});
         headings.AddRange(new[]{"发言时间（北京时间）","原帖链接","回复ID"});
         if (includeLevel) headings.Add("采集时间（北京时间）");
         writer.WriteLine(Feed.Csv(headings));
-        foreach (var forum in forums.OrderByDescending(p => p.Value.Count).ThenBy(p => p.Key,StringComparer.Ordinal)) {
+        foreach (var forum in ordered) {
             for (int i = 0; i < forum.Value.Count; i++) {
                 var row = forum.Value[i];
                 var fields = new List<string>{forum.Key == "" ? "（吧名缺失）" : forum.Key,
@@ -397,24 +603,29 @@ internal sealed class ForumSummary
             }
         }
     }
-    public void Add(List<string[]> rows)
+    public void Add(List<string[]> rows, bool save = true)
     {
-        foreach (var row in rows) {
-            string forum = row[4].Trim();
-            List<string[]> entries;
-            if (!forums.TryGetValue(forum,out entries)) forums[forum] = entries = new List<string[]>();
-            entries.Add(row);
+        lock (stateLock) {
+            foreach (var row in rows) {
+                string forum = row[4].Trim();
+                List<string[]> entries;
+                if (!forums.TryGetValue(forum,out entries)) forums[forum] = entries = new List<string[]>();
+                entries.Add(row);
+            }
         }
-        Save();
+        if (save) Save();
     }
     public void Save()
     {
-        string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try {
-            using (var writer = new StreamWriter(temporary,false,new UTF8Encoding(true))) Write(writer);
-            File.Replace(temporary,path,null);
-        } finally {
-            if (File.Exists(temporary)) File.Delete(temporary);
+        var ordered = Snapshot();
+        lock (fileLock) {
+            string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try {
+                using (var writer = new StreamWriter(temporary,false,new UTF8Encoding(true))) Write(writer, ordered);
+                File.Replace(temporary,path,null);
+            } finally {
+                if (File.Exists(temporary)) File.Delete(temporary);
+            }
         }
     }
 
@@ -434,9 +645,10 @@ internal sealed class ForumSummary
             if (header == null || (!withLevel && !header.SequenceEqual(basic)))
                 throw new IOException("请选择程序导出的回复明细 CSV，其中应包含“回复ID”和“回复内容”。");
             while (!parser.EndOfData) {
-                var row = parser.ReadFields();
-                if (row == null || row.Length != header.Length || String.IsNullOrWhiteSpace(row[0]))
+                var raw = parser.ReadFields();
+                if (raw == null || raw.Length != header.Length || String.IsNullOrWhiteSpace(raw[0]))
                     throw new IOException("明细文件存在缺列或缺少回复 ID 的记录。");
+                var row = raw.Select(Feed.UnescapeCsv).ToArray();
                 if (!ids.Add(row[0])) continue;
                 if (!withLevel && grades != null) row = row.Concat(new[]{"","",""}).ToArray();
                 if (grades != null && row[8]=="") row[9]="尚未核验原帖";
@@ -444,13 +656,21 @@ internal sealed class ForumSummary
             }
         }
         var summary = new ForumSummary(destination,withLevel || grades!=null);
-        summary.Add(rows);
-        if (grades != null) {
-            for (int start=0; start<rows.Count; start+=10) {
-                await grades.Fill(rows.Skip(start).Take(10),null,token);
-                summary.Save();
-                if (token.IsCancellationRequested) break;
+        summary.Add(rows, save: false);
+        try {
+            if (grades != null) {
+                var lastSave = Stopwatch.StartNew();
+                for (int start=0; start<rows.Count; start+=50) {
+                    await grades.Fill(rows.Skip(start).Take(50),null,token).ConfigureAwait(false);
+                    if (lastSave.ElapsedMilliseconds >= 5000) {
+                        summary.Save();
+                        lastSave.Restart();
+                    }
+                    if (token.IsCancellationRequested) break;
+                }
             }
+        } finally {
+            summary.Save();
         }
         return rows.Count;
     }
