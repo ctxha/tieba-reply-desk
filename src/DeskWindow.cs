@@ -689,7 +689,7 @@ internal sealed class DeskWindow : Form
         collectHeader.Dock = DockStyle.Top;
         collectHeader.Margin = UiTheme.Pad(0, 0, 0, 6);
         collectHeader.Controls.Add(LabelFor("目标账号", 9.5f, true, UiTheme.Ink), 0, 0);
-        var inputHint = LabelFor("支持个人主页链接、tb. 开头 portrait 或百度用户名", 8.5f, false, UiTheme.Faint);
+        var inputHint = LabelFor("支持个人主页链接、数字贴吧 ID、tb. 开头 portrait 或百度用户名", 8.5f, false, UiTheme.Faint);
         inputHint.Margin = UiTheme.Pad(10, 1, 0, 0);
         collectHeader.Controls.Add(inputHint, 1, 0);
         collect.Controls.Add(collectHeader, 0, 0);
@@ -698,7 +698,7 @@ internal sealed class DeskWindow : Form
         var targetWrap = new RoundedInput(target, 36, 9.8f);
         targetWrap.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         targetWrap.Margin = UiTheme.Pad(0, 2, 14, 0);
-        target.AccessibleName = "贴吧主页或用户名";
+        target.AccessibleName = "贴吧主页、贴吧 ID 或用户名";
 
         grades.Anchor = AnchorStyles.Left;
         grades.Font = UiTheme.Face(9.2f, false);
@@ -978,7 +978,7 @@ internal sealed class DeskWindow : Form
         HandleCreated += (s, e) => ApplyModernCaption();
         Shown += (s, e) => {
             layoutCombo();
-            Cue(target, "粘贴个人主页链接，或输入百度用户名");
+            Cue(target, "粘贴个人主页链接、贴吧 ID（数字）或输入百度用户名");
             Cue(search, "搜索吧名、帖子标题或发言内容");
         };
 
@@ -1150,7 +1150,7 @@ internal sealed class DeskWindow : Form
         empty.Visible = count == 0;
         if (count == 0) {
             empty.Text = data.Count == 0
-                ? "在上方输入贴吧个人主页链接或用户名开始采集，或点击右上角「打开 CSV」"
+                ? "在上方输入贴吧个人主页链接、贴吧 ID 或用户名开始采集，或点击右上角「打开 CSV」"
                 : "没有匹配的记录，试试清空搜索词或切换贴吧筛选";
             empty.BringToFront();
         }

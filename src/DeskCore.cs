@@ -9,6 +9,7 @@ using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web;
@@ -86,6 +87,11 @@ internal static class Feed
             if (delayMs > 0) await Task.Delay(delayMs, token);
         }
     }
+    private static readonly Regex TiebaUidPrefixRegex = new Regex(
+        @"^(?:(?:贴吧\s*id|tieba_?u?id)\s*[:：=]?\s*|id\s*[:：=\s]\s*)(\d{4,15})$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex PureDigitsRegex = new Regex(@"^\d{4,15}$", RegexOptions.CultureInvariant);
+
     internal static string[] Target(string input)
     {
         string value = input.Trim(), key = "un";
@@ -95,13 +101,23 @@ internal static class Feed
             if (!Uri.TryCreate(value, UriKind.Absolute, out uri) || uri.Host != "tieba.baidu.com" ||
                 (uri.Scheme != "https" && uri.Scheme != "http") ||
                 uri.AbsolutePath.TrimEnd('/') != "/home/main")
-                throw new ArgumentException("请粘贴贴吧网页版个人主页链接，或输入百度用户名。");
+                throw new ArgumentException("请粘贴贴吧网页版个人主页链接，或输入贴吧 ID、百度用户名。");
             var query = HttpUtility.ParseQueryString(uri.Query);
             key = String.IsNullOrWhiteSpace(query["id"]) ? "un" : "id";
             value = query[key] ?? "";
-        } else if (value.StartsWith("tb.", StringComparison.Ordinal)) key = "id";
+        } else if (value.StartsWith("tb.", StringComparison.Ordinal)) {
+            key = "id";
+        } else {
+            var prefixed = TiebaUidPrefixRegex.Match(value);
+            if (prefixed.Success) {
+                key = "tieba_uid";
+                value = prefixed.Groups[1].Value;
+            } else if (PureDigitsRegex.IsMatch(value)) {
+                key = "tieba_uid";
+            }
+        }
         if (String.IsNullOrWhiteSpace(value) || value.Length > 250 || value.Any(Char.IsControl))
-            throw new ArgumentException("请输入含 id 或 un 的个人主页链接，或输入百度用户名。");
+            throw new ArgumentException("请输入个人主页链接、贴吧 ID 或百度用户名。");
         return new[] {key, value};
     }
     private static string Portrait(string value) { return value.Split('?')[0]; }
@@ -173,14 +189,43 @@ internal static class Feed
     internal static async Task<string> Resolve(string[] target, CancellationToken token)
     {
         if (target[0] == "id" && target[1].StartsWith("tb.", StringComparison.Ordinal)) return Portrait(target[1]);
+        string lookupKey = target[0];
+        if (lookupKey == "tieba_uid") {
+            try {
+                byte[] raw = await PostProto("/c/u/user/getUserByTiebaUid", 309702,
+                    ProtoFields.TiebaUidRequest(target[1]), token).ConfigureAwait(false);
+                var root = new ProtoFields(raw);
+                if (root.Child(1).Number(1) == 0) {
+                    var user = root.Child(2).Child(1);
+                    string p = Portrait(user.Text(5));
+                    if (p.StartsWith("tb.", StringComparison.Ordinal)) {
+                        ulong priv = user.Child(45).Number(4);
+                        if (priv != 0 && priv != 1)
+                            throw new IOException("该账号的发言列表未公开。");
+                        ulong uid = user.Number(2);
+                        if (uid > 0) {
+                            lock (UidLock) { UidCache[p] = uid; }
+                        }
+                        return p;
+                    }
+                }
+            } catch (OperationCanceledException) { throw; }
+            catch (IOException ex) {
+                if (ex.Message.Contains("未公开")) throw;
+            }
+            catch (HttpRequestException) {}
+            catch (InvalidDataException) {}
+            // Fall back to Baidu username lookup if the digits were actually a numeric username.
+            lookupKey = "un";
+        }
         try {
-            var result = await Read(Site + "/home/get/panel?" + target[0] + "=" + Uri.EscapeDataString(target[1]), token);
+            var result = await Read(Site + "/home/get/panel?" + lookupKey + "=" + Uri.EscapeDataString(target[1]), token);
             string id = Field(Child(result, "data"), "portrait");
             if (Field(result, "no") == "0" && !String.IsNullOrWhiteSpace(id)) return Portrait(id);
         } catch (OperationCanceledException) { throw; }
         catch (IOException) {}
         catch (HttpRequestException) {}
-        if (target[0] == "un") {
+        if (lookupKey == "un") {
             var uj = await Read(Site + "/i/sys/user_json?un=" + Uri.EscapeDataString(target[1]) + "&ie=utf-8", token);
             var creator = Child(uj, "creator");
             string p = Portrait(Field(creator, "portrait"));
@@ -193,7 +238,7 @@ internal static class Feed
                 return p;
             }
         }
-        throw new IOException("未能识别账号，请复制网页版个人主页中带 id 的链接。");
+        throw new IOException("未能识别账号，请确认主页链接、贴吧 ID 或百度用户名是否正确。");
     }
     internal static async Task<Map> Page(string id, int page, CancellationToken token)
     {
@@ -480,6 +525,10 @@ internal sealed class ProtoFields
         var common=Int(1,2).Concat(Block(2,Encoding.ASCII.GetBytes("22.15.1.0"))).ToArray();
         return Block(1,Int(2,1).Concat(Block(9,common)).Concat(Int(15,1))
             .Concat(Block(16,Encoding.UTF8.GetBytes(portrait))).ToArray());
+    }
+    public static byte[] TiebaUidRequest(string tiebaUid) {
+        var common=Int(1,2).Concat(Block(2,Encoding.ASCII.GetBytes("22.15.1.0"))).ToArray();
+        return Block(1,Block(1,common).Concat(Block(2,Encoding.UTF8.GetBytes(tiebaUid))).ToArray());
     }
     public static byte[] UserPostRequest(ulong uid,int page,int count) {
         var common=Int(1,2).Concat(Block(2,Encoding.ASCII.GetBytes("8"))).ToArray();
