@@ -2,286 +2,1396 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-internal sealed class DeskWindow : Form {
-    const string MissingForumLabel="（吧名缺失）";
-    static readonly Color Ink=Color.FromArgb(28,48,59), Teal=Color.FromArgb(8,106,105),
-        Muted=Color.FromArgb(76,100,110), Paper=Color.FromArgb(242,246,246), Light=Color.FromArgb(213,225,225);
-    static readonly Dictionary<string,Font> FontCache=new Dictionary<string,Font>();
-    readonly TextBox target=new TextBox(), search=new TextBox();
-    readonly ComboBox forum=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList};
-    readonly CheckBox grades=new CheckBox{Text="核验作者吧等级",Checked=true,AutoSize=true};
-    readonly CheckBox onlyMissing=new CheckBox{Text="仅缺等级",AutoSize=true,Anchor=AnchorStyles.Left};
-    readonly Button start=ButtonFor("开始采集",true), stop=ButtonFor("停止",false), import=ButtonFor("打开 CSV",false),
-        enrich=ButtonFor("从明细补查等级",false), excel=ButtonFor("导出 Excel",true),
-        byForum=ButtonFor("按吧汇总",false), byPost=ButtonFor("发言明细",false);
-    readonly Label status=LabelFor("就绪",10,false), total=Metric(), forums=Metric(), found=Metric(), missing=Metric();
-    readonly DataGridView table=new DataGridView();
-    readonly Panel resultHost=new Panel {Dock=DockStyle.Fill,BackColor=Color.White};
-    readonly Label empty=LabelFor("输入贴吧主页或用户名开始采集，也可以打开已有 CSV。",11,false);
-    readonly List<string[]> data=new List<string[]>();
-    List<ForumView> groups=new List<ForumView>();
-    List<string[]> filtered=new List<string[]>();
-    List<ForumView> visibleGroups=new List<ForumView>();
-    bool detail, refreshing, closeAfterCancel;
-    CancellationTokenSource active;
-    string fileLabel="";
-    static Font Face(float size,bool bold){
-        string key=size.ToString("0.##",System.Globalization.CultureInfo.InvariantCulture)+(bold?"B":"R");
+internal static class UiTheme
+{
+    public static readonly float DpiScale = DetectDpiScale();
+
+    private static float DetectDpiScale()
+    {
+        try {
+            using (var g = Graphics.FromHwnd(IntPtr.Zero)) {
+                float scale = g.DpiX / 96f;
+                return Math.Max(1f, Math.Min(2.5f, scale));
+            }
+        } catch {
+            return 1f;
+        }
+    }
+
+    public static int S(int px) { return (int)Math.Round(px * DpiScale); }
+    public static float Sf(float px) { return px * DpiScale; }
+    public static Padding Pad(int l, int t, int r, int b) { return new Padding(S(l), S(t), S(r), S(b)); }
+    public static Padding Pad(int all) { int v = S(all); return new Padding(v, v, v, v); }
+
+    public static readonly Color Canvas = Color.FromArgb(244, 246, 250);
+    public static readonly Color Surface = Color.FromArgb(255, 255, 255);
+    public static readonly Color SurfaceAlt = Color.FromArgb(248, 250, 252);
+    public static readonly Color SurfaceHover = Color.FromArgb(245, 247, 255);
+    public static readonly Color SurfaceSelect = Color.FromArgb(238, 242, 255);
+    public static readonly Color SegmentTrack = Color.FromArgb(238, 241, 247);
+
+    public static readonly Color Border = Color.FromArgb(226, 232, 240);
+    public static readonly Color BorderStrong = Color.FromArgb(203, 213, 225);
+    public static readonly Color Divider = Color.FromArgb(241, 245, 249);
+
+    public static readonly Color Ink = Color.FromArgb(15, 23, 42);
+    public static readonly Color InkSoft = Color.FromArgb(51, 65, 85);
+    public static readonly Color Muted = Color.FromArgb(100, 116, 139);
+    public static readonly Color Faint = Color.FromArgb(148, 163, 184);
+
+    public static readonly Color Brand = Color.FromArgb(79, 70, 229);
+    public static readonly Color BrandHover = Color.FromArgb(67, 56, 202);
+    public static readonly Color BrandDown = Color.FromArgb(55, 48, 163);
+    public static readonly Color BrandCyan = Color.FromArgb(6, 182, 212);
+    public static readonly Color BrandTint = Color.FromArgb(238, 242, 255);
+    public static readonly Color BrandBorder = Color.FromArgb(199, 210, 254);
+
+    public static readonly Color Emerald = Color.FromArgb(5, 150, 105);
+    public static readonly Color EmeraldHover = Color.FromArgb(4, 120, 87);
+    public static readonly Color EmeraldTint = Color.FromArgb(236, 253, 245);
+    public static readonly Color EmeraldBorder = Color.FromArgb(167, 243, 208);
+
+    public static readonly Color Amber = Color.FromArgb(217, 119, 6);
+    public static readonly Color AmberTint = Color.FromArgb(255, 251, 235);
+    public static readonly Color AmberBorder = Color.FromArgb(253, 230, 138);
+
+    public static readonly Color Rose = Color.FromArgb(225, 29, 72);
+    public static readonly Color RoseTint = Color.FromArgb(255, 241, 242);
+    public static readonly Color RoseBorder = Color.FromArgb(254, 205, 211);
+
+    private static readonly Dictionary<string, Font> FontCache = new Dictionary<string, Font>();
+
+    public static Font Face(float size, bool bold)
+    {
+        string key = size.ToString("0.##", CultureInfo.InvariantCulture) + (bold ? "B" : "R");
         Font f;
-        if(!FontCache.TryGetValue(key,out f)) FontCache[key]=f=new Font("Microsoft YaHei UI",size,bold?FontStyle.Bold:FontStyle.Regular);
+        if (!FontCache.TryGetValue(key, out f)) {
+            FontCache[key] = f = new Font("Microsoft YaHei UI", size, bold ? FontStyle.Bold : FontStyle.Regular);
+        }
         return f;
     }
-    void SetStatus(string text){
-        if(IsDisposed)return;
-        if(InvokeRequired){try{BeginInvoke((Action)(()=>{if(!IsDisposed)status.Text=text;}));}catch(ObjectDisposedException){}return;}
-        status.Text=text;
+
+    public static Color ResolveBg(Control c, Color fallback)
+    {
+        for (Control p = c != null ? c.Parent : null; p != null; p = p.Parent) {
+            var card = p as CardPanel;
+            if (card != null) return card.FillColor;
+            if (p.BackColor != Color.Transparent && p.BackColor.A == 255) return p.BackColor;
+        }
+        return fallback;
     }
-    static Label LabelFor(string text,float size,bool bold) {
-        return new Label{Text=text,Font=Face(size,bold),ForeColor=Ink,AutoSize=true,Anchor=AnchorStyles.Left,Margin=new Padding(0)};
+
+    public static GraphicsPath RoundRect(RectangleF r, float radius)
+    {
+        var path = new GraphicsPath();
+        float d = Math.Max(1f, Math.Min(radius * 2f, Math.Min(r.Width, r.Height)));
+        path.AddArc(r.X, r.Y, d, d, 180, 90);
+        path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
     }
-    static Label Metric(){return LabelFor("0",19,true);}
-    static Button ButtonFor(string s,bool primary) {
-        var b=new Button{Text=s,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Height=33,
-            FlatStyle=FlatStyle.Flat,Font=Face(9,true),Padding=new Padding(9,4,9,4),Cursor=Cursors.Hand,
-            Margin=new Padding(3,0,3,0),UseVisualStyleBackColor=false,Anchor=AnchorStyles.Left};
-        PaintButton(b,primary);return b;
+
+    public static void PaintNeonCatMark(Graphics g, Rectangle bounds, float radius)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        var rect = new RectangleF(bounds.X, bounds.Y, bounds.Width - 0.5f, bounds.Height - 0.5f);
+        using (var bgPath = RoundRect(rect, radius))
+        using (var grad = new LinearGradientBrush(rect, Brand, BrandCyan, 38f)) {
+            g.FillPath(grad, bgPath);
+        }
+        float w = bounds.Width;
+        float h = bounds.Height;
+        float ox = bounds.X;
+        float oy = bounds.Y;
+        using (var head = new GraphicsPath()) {
+            PointF[] pts = {
+                new PointF(ox + w * 0.25f, oy + h * 0.44f),
+                new PointF(ox + w * 0.27f, oy + h * 0.23f),
+                new PointF(ox + w * 0.42f, oy + h * 0.34f),
+                new PointF(ox + w * 0.58f, oy + h * 0.34f),
+                new PointF(ox + w * 0.73f, oy + h * 0.23f),
+                new PointF(ox + w * 0.75f, oy + h * 0.44f),
+                new PointF(ox + w * 0.78f, oy + h * 0.62f),
+                new PointF(ox + w * 0.66f, oy + h * 0.76f),
+                new PointF(ox + w * 0.50f, oy + h * 0.79f),
+                new PointF(ox + w * 0.34f, oy + h * 0.76f),
+                new PointF(ox + w * 0.22f, oy + h * 0.62f)
+            };
+            head.AddPolygon(pts);
+            using (var white = new SolidBrush(Color.FromArgb(245, 255, 255, 255))) {
+                g.FillPath(white, head);
+            }
+        }
+        float eyeR = Math.Max(1.6f, w * 0.055f);
+        using (var eyeBrush = new SolidBrush(Brand)) {
+            g.FillEllipse(eyeBrush, ox + w * 0.37f - eyeR, oy + h * 0.54f - eyeR, eyeR * 2f, eyeR * 2f);
+            g.FillEllipse(eyeBrush, ox + w * 0.63f - eyeR, oy + h * 0.54f - eyeR, eyeR * 2f, eyeR * 2f);
+        }
+        using (var noseBrush = new SolidBrush(BrandCyan)) {
+            float nr = Math.Max(1.3f, w * 0.04f);
+            g.FillEllipse(noseBrush, ox + w * 0.50f - nr, oy + h * 0.63f - nr * 0.7f, nr * 2f, nr * 1.4f);
+        }
     }
-    static void PaintButton(Button b,bool selected){
-        b.BackColor=selected?Teal:Color.White;b.ForeColor=selected?Color.White:Ink;
-        b.FlatAppearance.BorderColor=selected?Teal:Light;b.FlatAppearance.MouseOverBackColor=selected?Color.FromArgb(8,89,90):Paper;
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    private static extern bool DestroyIcon(IntPtr handle);
+
+    public static Icon BuildAppIcon()
+    {
+        using (var bmp = new Bitmap(32, 32)) {
+            using (var g = Graphics.FromImage(bmp)) {
+                g.Clear(Color.Transparent);
+                PaintNeonCatMark(g, new Rectangle(0, 0, 32, 32), 8f);
+            }
+            IntPtr hIcon = bmp.GetHicon();
+            try {
+                using (var temp = Icon.FromHandle(hIcon)) {
+                    return (Icon)temp.Clone();
+                }
+            } finally {
+                DestroyIcon(hIcon);
+            }
+        }
     }
-    static FlowLayoutPanel Flow(){
-        return new FlowLayoutPanel{AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,WrapContents=false,Margin=new Padding(0),Anchor=AnchorStyles.Left};
+}
+
+internal enum PillStyle { Primary, Secondary, Success, Danger, SegmentActive, SegmentIdle }
+
+internal sealed class PillButton : Button
+{
+    private PillStyle style;
+    private bool hovered;
+    private bool pressed;
+    public int Radius { get; set; }
+    public Color CanvasOverride { get; set; }
+
+    public PillButton(string text, PillStyle style, int logicalHeight)
+    {
+        this.style = style;
+        Radius = UiTheme.S(8);
+        CanvasOverride = Color.Transparent;
+        Text = text;
+        Height = UiTheme.S(logicalHeight);
+        AutoSize = false;
+        FlatStyle = FlatStyle.Flat;
+        FlatAppearance.BorderSize = 0;
+        Font = UiTheme.Face(9f, true);
+        Cursor = Cursors.Hand;
+        Margin = new Padding(0);
+        Padding = UiTheme.Pad(14, 0, 14, 0);
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+        FitWidth();
     }
-    static TableLayoutPanel MakeLayout(int cols,params float[] pct){
-        var t=new TableLayoutPanel{ColumnCount=cols,Dock=DockStyle.Fill,Margin=new Padding(0),Padding=new Padding(0)};
-        foreach(float p in pct)t.ColumnStyles.Add(p==0?new ColumnStyle(SizeType.AutoSize):new ColumnStyle(SizeType.Percent,p));
+
+    public void SetStyleKind(PillStyle next)
+    {
+        if (style == next) return;
+        style = next;
+        Invalidate();
+    }
+
+    public void FitWidth(int logicalMinWidth = 76)
+    {
+        var sz = TextRenderer.MeasureText(Text, Font, new Size(UiTheme.S(480), Height), TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        Width = Math.Max(UiTheme.S(logicalMinWidth), sz.Width + Padding.Horizontal + UiTheme.S(8));
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { hovered = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { hovered = false; pressed = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { pressed = true; Invalidate(); } base.OnMouseDown(e); }
+    protected override void OnMouseUp(MouseEventArgs e) { pressed = false; Invalidate(); base.OnMouseUp(e); }
+    protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+        Color parentBg = CanvasOverride != Color.Transparent ? CanvasOverride : UiTheme.ResolveBg(this, UiTheme.Surface);
+        g.Clear(parentBg);
+
+        var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+        Color fill = UiTheme.Surface;
+        Color border = UiTheme.BorderStrong;
+        Color fg = UiTheme.Ink;
+        bool useBrandGradient = false;
+
+        if (!Enabled) {
+            fill = style == PillStyle.SegmentIdle ? Color.Transparent : UiTheme.SurfaceAlt;
+            border = style == PillStyle.SegmentIdle ? Color.Transparent : UiTheme.Border;
+            fg = UiTheme.Faint;
+        } else {
+            switch (style) {
+                case PillStyle.Primary:
+                    useBrandGradient = !pressed;
+                    fill = pressed ? UiTheme.BrandDown : (hovered ? UiTheme.BrandHover : UiTheme.Brand);
+                    border = Color.Transparent;
+                    fg = Color.White;
+                    break;
+                case PillStyle.Success:
+                    fill = pressed ? UiTheme.EmeraldHover : (hovered ? UiTheme.EmeraldHover : UiTheme.Emerald);
+                    border = Color.Transparent;
+                    fg = Color.White;
+                    break;
+                case PillStyle.Danger:
+                    fill = pressed ? Color.FromArgb(255, 228, 230) : (hovered ? UiTheme.RoseTint : UiTheme.Surface);
+                    border = UiTheme.RoseBorder;
+                    fg = UiTheme.Rose;
+                    break;
+                case PillStyle.SegmentActive:
+                    fill = UiTheme.Surface;
+                    border = UiTheme.Border;
+                    fg = UiTheme.Brand;
+                    break;
+                case PillStyle.SegmentIdle:
+                    fill = hovered ? Color.FromArgb(228, 233, 243) : Color.Transparent;
+                    border = Color.Transparent;
+                    fg = hovered ? UiTheme.Ink : UiTheme.Muted;
+                    break;
+                default:
+                    fill = pressed ? UiTheme.SegmentTrack : (hovered ? UiTheme.SurfaceAlt : UiTheme.Surface);
+                    border = hovered ? UiTheme.BrandBorder : UiTheme.BorderStrong;
+                    fg = UiTheme.InkSoft;
+                    break;
+            }
+        }
+
+        using (var path = UiTheme.RoundRect(rect, Radius)) {
+            if (useBrandGradient && Enabled) {
+                Color c1 = hovered ? UiTheme.BrandHover : UiTheme.Brand;
+                Color c2 = hovered ? Color.FromArgb(56, 130, 218) : Color.FromArgb(59, 130, 246);
+                using (var grad = new LinearGradientBrush(rect, c1, c2, 12f)) {
+                    g.FillPath(grad, path);
+                }
+            } else if (fill != Color.Transparent) {
+                using (var brush = new SolidBrush(fill)) {
+                    g.FillPath(brush, path);
+                }
+            }
+            if (border != Color.Transparent) {
+                using (var pen = new Pen(border, 1f)) {
+                    g.DrawPath(pen, path);
+                }
+            }
+        }
+
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, Width, Height), fg,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+    }
+}
+
+internal sealed class CardPanel : Panel
+{
+    public int Radius { get; set; }
+    public Color FillColor { get; set; }
+    public Color BorderColor { get; set; }
+    public Color AccentStrip { get; set; }
+
+    public CardPanel()
+    {
+        Radius = UiTheme.S(12);
+        FillColor = UiTheme.Surface;
+        BorderColor = UiTheme.Border;
+        AccentStrip = Color.Transparent;
+        BackColor = Color.Transparent;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.ResizeRedraw | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        Color parentBg = UiTheme.ResolveBg(this, UiTheme.Canvas);
+        g.Clear(parentBg);
+
+        float sh = UiTheme.Sf(2f);
+        var shadowRect = new RectangleF(1f, sh, Width - 2.5f, Height - sh - 1f);
+        using (var sp = UiTheme.RoundRect(shadowRect, Radius))
+        using (var sb = new SolidBrush(Color.FromArgb(14, 15, 23, 42))) {
+            g.FillPath(sb, sp);
+        }
+
+        var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - sh - 1.5f);
+        using (var path = UiTheme.RoundRect(rect, Radius)) {
+            using (var fill = new SolidBrush(FillColor)) {
+                g.FillPath(fill, path);
+            }
+            if (AccentStrip != Color.Transparent) {
+                var oldClip = g.Clip;
+                g.SetClip(path, CombineMode.Intersect);
+                using (var ab = new SolidBrush(AccentStrip)) {
+                    g.FillRectangle(ab, 0, 0, Width, Math.Max(3, UiTheme.S(3)));
+                }
+                g.Clip = oldClip;
+            }
+            using (var pen = new Pen(BorderColor, 1f)) {
+                g.DrawPath(pen, path);
+            }
+        }
+    }
+}
+
+internal sealed class RoundedInput : Panel
+{
+    public readonly TextBox Inner;
+    private bool focused;
+    public int Radius { get; set; }
+
+    public RoundedInput(TextBox box, int logicalHeight, float fontSize)
+    {
+        Inner = box;
+        Radius = UiTheme.S(8);
+        Height = UiTheme.S(logicalHeight);
+        BackColor = UiTheme.SurfaceAlt;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+
+        Inner.BorderStyle = BorderStyle.None;
+        Inner.BackColor = UiTheme.SurfaceAlt;
+        Inner.ForeColor = UiTheme.Ink;
+        Inner.Font = UiTheme.Face(fontSize, false);
+        Inner.GotFocus += (s, e) => { focused = true; BackColor = UiTheme.Surface; Inner.BackColor = UiTheme.Surface; Invalidate(); };
+        Inner.LostFocus += (s, e) => { focused = false; BackColor = UiTheme.SurfaceAlt; Inner.BackColor = UiTheme.SurfaceAlt; Invalidate(); };
+        Controls.Add(Inner);
+        Click += (s, e) => Inner.Focus();
+        Resize += (s, e) => PositionInner();
+        PositionInner();
+    }
+
+    private void PositionInner()
+    {
+        int padX = UiTheme.S(12);
+        int th = Inner.PreferredHeight;
+        int y = Math.Max(UiTheme.S(3), (Height - th) / 2);
+        Inner.SetBounds(padX, y, Math.Max(UiTheme.S(24), Width - padX * 2), th);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        Color parentBg = UiTheme.ResolveBg(this, UiTheme.Surface);
+        g.Clear(parentBg);
+
+        var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+        using (var path = UiTheme.RoundRect(rect, Radius)) {
+            using (var fill = new SolidBrush(focused ? UiTheme.Surface : UiTheme.SurfaceAlt)) {
+                g.FillPath(fill, path);
+            }
+            using (var pen = new Pen(focused ? UiTheme.Brand : UiTheme.BorderStrong, focused ? Math.Max(1.5f, UiTheme.Sf(1.5f)) : 1f)) {
+                g.DrawPath(pen, path);
+            }
+        }
+    }
+}
+
+internal sealed class BadgeLabel : Label
+{
+    public Color FillColor { get; set; }
+    public Color BorderColor { get; set; }
+
+    public BadgeLabel(string text, Color fg, Color fill, Color border)
+    {
+        Text = text;
+        ForeColor = fg;
+        FillColor = fill;
+        BorderColor = border;
+        Font = UiTheme.Face(8.2f, true);
+        AutoSize = false;
+        TextAlign = ContentAlignment.MiddleCenter;
+        var sz = TextRenderer.MeasureText(text, Font, new Size(UiTheme.S(320), UiTheme.S(40)), TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        Size = new Size(sz.Width + UiTheme.S(16), Math.Max(UiTheme.S(22), sz.Height + UiTheme.S(6)));
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+        Color parentBg = UiTheme.ResolveBg(this, UiTheme.Surface);
+        g.Clear(parentBg);
+
+        var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+        using (var path = UiTheme.RoundRect(rect, Height / 2f)) {
+            using (var fill = new SolidBrush(FillColor)) g.FillPath(fill, path);
+            using (var pen = new Pen(BorderColor, 1f)) g.DrawPath(pen, path);
+        }
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, Width, Height), ForeColor,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+    }
+}
+
+internal sealed class DeskWindow : Form
+{
+    const string MissingForumLabel = "（吧名缺失）";
+    readonly TextBox target = new TextBox();
+    readonly TextBox search = new TextBox();
+    readonly ComboBox forum = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat };
+    readonly CheckBox grades = new CheckBox { Text = "核验作者吧等级", Checked = true, AutoSize = true, Cursor = Cursors.Hand };
+    readonly CheckBox onlyMissing = new CheckBox { Text = "仅缺等级", AutoSize = true, Anchor = AnchorStyles.Left, Cursor = Cursors.Hand };
+    readonly PillButton start = new PillButton("开始采集", PillStyle.Primary, 36);
+    readonly PillButton stop = new PillButton("停止", PillStyle.Danger, 36);
+    readonly PillButton import = new PillButton("打开 CSV", PillStyle.Secondary, 34);
+    readonly PillButton enrich = new PillButton("从明细补查等级", PillStyle.Secondary, 34);
+    readonly PillButton excel = new PillButton("导出 Excel", PillStyle.Success, 36);
+    readonly PillButton byForum = new PillButton("按吧汇总", PillStyle.SegmentActive, 30) { Radius = UiTheme.S(7) };
+    readonly PillButton byPost = new PillButton("发言明细", PillStyle.SegmentIdle, 30) { Radius = UiTheme.S(7) };
+    readonly Label status = LabelFor("就绪 — 输入贴吧主页或用户名即可开始极速采集", 9.5f, false, UiTheme.InkSoft);
+    readonly Label total = Metric(UiTheme.Ink);
+    readonly Label forums = Metric(UiTheme.Ink);
+    readonly Label found = Metric(UiTheme.Emerald);
+    readonly Label missing = Metric(UiTheme.Amber);
+    readonly Label rateBadge = LabelFor("", 8.5f, true, UiTheme.Emerald);
+    readonly DataGridView table = new DataGridView();
+    readonly Panel resultHost = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.Surface };
+    readonly Label empty = LabelFor("输入贴吧主页或用户名开始采集，也可以打开已有 CSV。", 10.2f, false, UiTheme.Muted);
+    readonly Panel statusDot = new Panel { Size = new Size(UiTheme.S(10), UiTheme.S(10)), BackColor = Color.Transparent, Margin = UiTheme.Pad(0, 0, 8, 0) };
+    readonly Panel busyRail = new Panel { Dock = DockStyle.Top, Height = Math.Max(2, UiTheme.S(2)), BackColor = UiTheme.Border };
+    readonly System.Windows.Forms.Timer pulseTimer = new System.Windows.Forms.Timer { Interval = 36 };
+    readonly List<string[]> data = new List<string[]>();
+    List<ForumView> groups = new List<ForumView>();
+    List<string[]> filtered = new List<string[]>();
+    List<ForumView> visibleGroups = new List<ForumView>();
+    bool detail, refreshing, closeAfterCancel, isBusy;
+    int hoverRow = -1;
+    int pulsePos = 0;
+    Color dotColor = UiTheme.Emerald;
+    CancellationTokenSource active;
+    string fileLabel = "";
+
+    static Label LabelFor(string text, float size, bool bold, Color? color = null)
+    {
+        return new Label {
+            Text = text, Font = UiTheme.Face(size, bold),
+            ForeColor = color ?? UiTheme.Ink, AutoSize = true,
+            Anchor = AnchorStyles.Left, Margin = new Padding(0), BackColor = Color.Transparent
+        };
+    }
+
+    static Label Metric(Color color)
+    {
+        return LabelFor("0", 20f, true, color);
+    }
+
+    static FlowLayoutPanel Flow()
+    {
+        return new FlowLayoutPanel {
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = false, Margin = new Padding(0), Anchor = AnchorStyles.Left, BackColor = Color.Transparent
+        };
+    }
+
+    static TableLayoutPanel MakeLayout(int cols, params float[] pct)
+    {
+        var t = new TableLayoutPanel { ColumnCount = cols, Dock = DockStyle.Fill, Margin = new Padding(0), Padding = new Padding(0), BackColor = Color.Transparent };
+        foreach (float p in pct) t.ColumnStyles.Add(p == 0 ? new ColumnStyle(SizeType.AutoSize) : new ColumnStyle(SizeType.Percent, p));
         return t;
     }
-    static void RowHeight(TableLayoutPanel t,float h){t.RowStyles.Add(new RowStyle(h==0?SizeType.Percent:SizeType.Absolute,h==0?100:h));}
-    public DeskWindow(){
-        Text="贴吧回复工作台（氖猫优化版）";Font=Face(10,false);ForeColor=Ink;BackColor=Paper;
-        AutoScaleMode=AutoScaleMode.Dpi;AutoScaleDimensions=new SizeF(96,96);
-        StartPosition=FormStartPosition.CenterScreen;ClientSize=new Size(1050,722);MinimumSize=new Size(900,655);
-        var root=MakeLayout(1,100);RowHeight(root,72);RowHeight(root,0);RowHeight(root,48);Controls.Add(root);
-        var top=MakeLayout(2,100,0);top.BackColor=Ink;top.Padding=new Padding(24,0,23,0);
-        var brand=Flow();var mark=new Panel{Size=new Size(35,35),Margin=new Padding(0,0,12,0),BackColor=Color.FromArgb(112,215,196)};
-        mark.Paint+=(s,e)=>{using(var pen=new Pen(Ink,3)){e.Graphics.DrawLine(pen,9,11,26,11);e.Graphics.DrawLine(pen,9,17,23,17);e.Graphics.DrawLine(pen,9,23,17,23);}};
-        brand.Controls.Add(mark); var name=LabelFor("贴吧回复工作台 · 氖猫优化版",17,true);name.ForeColor=Color.White;brand.Controls.Add(name);
-        var files=Flow();files.Controls.Add(import);files.Controls.Add(enrich);top.Controls.Add(brand,0,0);top.Controls.Add(files,1,0);root.Controls.Add(top,0,0);
-        var body=MakeLayout(1,100);body.Padding=new Padding(22,14,22,10);RowHeight(body,91);RowHeight(body,86);RowHeight(body,52);RowHeight(body,0);root.Controls.Add(body,0,1);
-        var collect=MakeLayout(4,100,0,0,0);collect.BackColor=Color.White;collect.Padding=new Padding(15,5,12,7);collect.Margin=new Padding(0,0,0,10);
-        RowHeight(collect,26);RowHeight(collect,0);var title=LabelFor("贴吧主页或用户名",10,true);collect.Controls.Add(title,0,0);collect.SetColumnSpan(title,4);
-        target.Anchor=AnchorStyles.Left|AnchorStyles.Right;target.Font=Face(11,false);target.Margin=new Padding(0,0,12,0);target.AccessibleName="贴吧主页或用户名";
-        grades.Anchor=AnchorStyles.Left;grades.Margin=new Padding(0,0,10,0);
-        collect.Controls.Add(target,0,1);collect.Controls.Add(grades,1,1);collect.Controls.Add(start,2,1);collect.Controls.Add(stop,3,1);body.Controls.Add(collect,0,0);
-        var stats=MakeLayout(4,25,25,25,25);var labels=new[]{"公开回复","涉及贴吧","有等级的回复","缺等级的回复"};var numbers=new[]{total,forums,found,missing};
-        for(int i=0;i<4;i++){var card=MakeLayout(1,100);card.BackColor=Color.White;card.Padding=new Padding(15,6,5,5);
-            card.Margin=new Padding(i==0?0:5,0,i==3?0:5,7);RowHeight(card,22);RowHeight(card,0);
-            var caption=LabelFor(labels[i],9,false);caption.ForeColor=Muted;card.Controls.Add(caption,0,0);
-            numbers[i].ForeColor=i==2?Teal:Ink;card.Controls.Add(numbers[i],0,1);stats.Controls.Add(card,i,0);}
-        body.Controls.Add(stats,0,1);
-        var bar=MakeLayout(6,0,0,100,0,0,0);
-        bar.Controls.Add(byForum,0,0);bar.Controls.Add(byPost,1,0);
-        search.Anchor=AnchorStyles.Left|AnchorStyles.Right;search.Margin=new Padding(14,0,8,0);search.AccessibleName="搜索结果";bar.Controls.Add(search,2,0);
-        forum.Width=143;forum.Anchor=AnchorStyles.Left;forum.AccessibleName="按贴吧筛选";bar.Controls.Add(forum,3,0);
-        bar.Controls.Add(onlyMissing,4,0);bar.Controls.Add(excel,5,0);
-        body.Controls.Add(bar,0,2);body.Controls.Add(resultHost,0,3);
-        table.Dock=DockStyle.Fill;table.VirtualMode=true;table.ReadOnly=true;table.AllowUserToAddRows=false;table.AllowUserToDeleteRows=false;
-        table.MultiSelect=false;table.AllowUserToResizeRows=false;table.SelectionMode=DataGridViewSelectionMode.FullRowSelect;
-        table.AutoGenerateColumns=false;table.BackgroundColor=Color.White;table.BorderStyle=BorderStyle.None;table.RowHeadersVisible=false;
-        table.CellBorderStyle=DataGridViewCellBorderStyle.SingleHorizontal;table.GridColor=Light;table.EnableHeadersVisualStyles=false;
-        table.ColumnHeadersBorderStyle=DataGridViewHeaderBorderStyle.None;table.ColumnHeadersHeightSizeMode=DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
-        table.ColumnHeadersHeight=34;table.ColumnHeadersDefaultCellStyle.BackColor=Color.FromArgb(220,233,232);
-        table.ColumnHeadersDefaultCellStyle.ForeColor=Ink;table.ColumnHeadersDefaultCellStyle.Font=Face(9,true);
-        table.DefaultCellStyle.Font=Face(9.5f,false);table.DefaultCellStyle.Padding=new Padding(6,0,4,0);table.RowTemplate.Height=33;
-        table.DefaultCellStyle.SelectionBackColor=Color.FromArgb(213,238,233);table.DefaultCellStyle.SelectionForeColor=Ink;
-        table.AlternatingRowsDefaultCellStyle.BackColor=Color.FromArgb(247,250,249);
-        resultHost.Controls.Add(table);empty.Dock=DockStyle.Fill;empty.AutoSize=false;empty.TextAlign=ContentAlignment.MiddleCenter;empty.ForeColor=Muted;resultHost.Controls.Add(empty);
-        var foot=new Panel{Dock=DockStyle.Fill,BackColor=Color.White,Padding=new Padding(24,3,20,3),Margin=new Padding(0)};
-        status.Dock=DockStyle.Fill;status.AutoSize=false;status.AutoEllipsis=true;status.TextAlign=ContentAlignment.MiddleLeft;
-        foot.Controls.Add(status);root.Controls.Add(foot,0,2);
-        import.Click+=(s,e)=>OpenLocal();start.Click+=async(s,e)=>await Collect();
-        stop.Click+=(s,e)=>{if(active!=null){active.Cancel();status.Text="正在保存已取得的记录…";}};
-        enrich.Click+=async(s,e)=>await Recheck();excel.Click+=(s,e)=>ExportWorkbook();
-        byForum.Click+=(s,e)=>Switch(false);byPost.Click+=(s,e)=>Switch(true);
-        search.TextChanged+=(s,e)=>{if(!refreshing)RefreshTable();};forum.SelectedIndexChanged+=(s,e)=>{if(!refreshing)RefreshTable();};
-        onlyMissing.CheckedChanged+=(s,e)=>{if(!refreshing)RefreshTable();};
-        table.CellValueNeeded+=CellValue;table.CellDoubleClick+=(s,e)=>Activate(e.RowIndex);
-        table.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Enter && table.CurrentRow!=null){e.Handled=true;e.SuppressKeyPress=true;Activate(table.CurrentRow.Index);}};
-        FormClosing+=(s,e)=>{if(active!=null){closeAfterCancel=true;e.Cancel=true;active.Cancel();SetStatus("正在保存已取得的记录并关闭…");}};
-        target.KeyDown+=async(s,e)=>{if(e.KeyCode==Keys.Enter && start.Enabled){e.SuppressKeyPress=true;await Collect();}};
-        Shown+=(s,e)=>{Cue(target,"粘贴个人主页链接，或输入百度用户名");Cue(search,"搜索吧名或发言内容");};
-        UpdateData();Busy(false);Switch(false);
-    }
-    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h,int msg,IntPtr p,string text);
-    static void Cue(TextBox box,string text){SendMessage(box.Handle,0x1501,new IntPtr(1),text);}
 
-    void Busy(bool on){start.Enabled=import.Enabled=enrich.Enabled=target.Enabled=grades.Enabled=!on;stop.Enabled=on;excel.Enabled=!on && data.Count>0;}
-    void Switch(bool posts){detail=posts;PaintButton(byPost,detail);PaintButton(byForum,!detail);
-        onlyMissing.Visible=detail;
-        table.RowCount=0;table.Columns.Clear();
-        var titles=detail?new[]{"贴吧","发言时间","等级","发言内容","核验说明"}:new[]{"贴吧","回复数","有等级","缺等级","观测到的等级","最近发言"};
-        var weights=detail?new[]{19,19,7,37,18}:new[]{27,11,11,11,17,23};
-        for(int i=0;i<titles.Length;i++) table.Columns.Add(new DataGridViewTextBoxColumn{HeaderText=titles[i],AutoSizeMode=DataGridViewAutoSizeColumnMode.Fill,
-            FillWeight=weights[i],SortMode=DataGridViewColumnSortMode.NotSortable});
+    static void RowHeight(TableLayoutPanel t, int logicalHeight)
+    {
+        t.RowStyles.Add(logicalHeight == 0
+            ? new RowStyle(SizeType.Percent, 100)
+            : new RowStyle(SizeType.Absolute, UiTheme.S(logicalHeight)));
+    }
+
+    static void RowAuto(TableLayoutPanel t)
+    {
+        t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+    }
+
+    void SetStatus(string text, Color? stateColor = null)
+    {
+        if (IsDisposed) return;
+        if (InvokeRequired) {
+            try { BeginInvoke((Action)(() => SetStatus(text, stateColor))); } catch (ObjectDisposedException) {}
+            return;
+        }
+        status.Text = text;
+        if (stateColor.HasValue) {
+            dotColor = stateColor.Value;
+            statusDot.Invalidate();
+        }
+    }
+
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr p, string text);
+
+    static void Cue(TextBox box, string text) { SendMessage(box.Handle, 0x1501, new IntPtr(1), text); }
+
+    void ApplyModernCaption()
+    {
+        try {
+            int captionColor = ColorTranslator.ToWin32(UiTheme.Surface);
+            DwmSetWindowAttribute(Handle, 35, ref captionColor, sizeof(int));
+            int textColor = ColorTranslator.ToWin32(UiTheme.Ink);
+            DwmSetWindowAttribute(Handle, 36, ref textColor, sizeof(int));
+        } catch {}
+    }
+
+    static void EnableDoubleBuffer(Control c)
+    {
+        var prop = typeof(Control).GetProperty("DoubleBuffered", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (prop != null) prop.SetValue(c, true, null);
+    }
+
+    public DeskWindow()
+    {
+        Text = "贴吧回复工作台 · 氖猫优化版";
+        Font = UiTheme.Face(9.5f, false);
+        ForeColor = UiTheme.Ink;
+        BackColor = UiTheme.Canvas;
+        Icon = UiTheme.BuildAppIcon();
+        AutoScaleMode = AutoScaleMode.None;
+        StartPosition = FormStartPosition.CenterScreen;
+
+        var work = Screen.PrimaryScreen.WorkingArea;
+        int initW = Math.Min(UiTheme.S(1100), Math.Max(UiTheme.S(860), work.Width - UiTheme.S(48)));
+        int initH = Math.Min(UiTheme.S(748), Math.Max(UiTheme.S(600), work.Height - UiTheme.S(48)));
+        ClientSize = new Size(initW, initH);
+        MinimumSize = new Size(Math.Min(UiTheme.S(920), initW), Math.Min(UiTheme.S(640), initH));
+
+        var root = MakeLayout(1, 100);
+        RowHeight(root, 78);
+        RowHeight(root, 0);
+        RowHeight(root, 44);
+        Controls.Add(root);
+
+        // === Top Header ===
+        var topHost = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.Surface, Margin = new Padding(0) };
+        topHost.Paint += (s, e) => {
+            using (var pen = new Pen(UiTheme.Border, 1f))
+                e.Graphics.DrawLine(pen, 0, topHost.Height - 1, topHost.Width, topHost.Height - 1);
+        };
+        var top = MakeLayout(2, 100, 0);
+        top.Padding = UiTheme.Pad(24, 0, 24, 0);
+
+        var brandRow = Flow();
+        brandRow.Anchor = AnchorStyles.Left;
+        var mark = new Panel { Size = new Size(UiTheme.S(42), UiTheme.S(42)), Margin = UiTheme.Pad(0, 0, 14, 0), BackColor = Color.Transparent, Anchor = AnchorStyles.Left };
+        mark.Paint += (s, e) => UiTheme.PaintNeonCatMark(e.Graphics, new Rectangle(0, 0, mark.Width, mark.Height), UiTheme.Sf(10f));
+        brandRow.Controls.Add(mark);
+
+        var titleStack = MakeLayout(1, 100);
+        titleStack.AutoSize = true;
+        titleStack.Dock = DockStyle.None;
+        titleStack.Anchor = AnchorStyles.Left;
+        RowAuto(titleStack);
+        RowAuto(titleStack);
+
+        var titleLine = Flow();
+        titleLine.Margin = UiTheme.Pad(0, 0, 0, 3);
+        var nameLabel = LabelFor("贴吧回复工作台", 13.5f, true, UiTheme.Ink);
+        nameLabel.Margin = UiTheme.Pad(0, 0, 10, 0);
+        var neonBadge = new BadgeLabel("氖猫优化版", UiTheme.Brand, UiTheme.BrandTint, UiTheme.BrandBorder);
+        neonBadge.Anchor = AnchorStyles.Left;
+        titleLine.Controls.Add(nameLabel);
+        titleLine.Controls.Add(neonBadge);
+
+        var subLabel = LabelFor("同吧等级极速复用 · 公开原帖核验 · Excel 工作簿导出", 8.5f, false, UiTheme.Muted);
+        titleStack.Controls.Add(titleLine, 0, 0);
+        titleStack.Controls.Add(subLabel, 0, 1);
+        brandRow.Controls.Add(titleStack);
+
+        var topActions = Flow();
+        topActions.Anchor = AnchorStyles.Right;
+        import.Margin = UiTheme.Pad(0, 0, 10, 0);
+        import.FitWidth(94);
+        enrich.FitWidth(128);
+        topActions.Controls.Add(import);
+        topActions.Controls.Add(enrich);
+
+        top.Controls.Add(brandRow, 0, 0);
+        top.Controls.Add(topActions, 1, 0);
+        topHost.Controls.Add(top);
+        root.Controls.Add(topHost, 0, 0);
+
+        // === Main Content Body ===
+        var body = MakeLayout(1, 100);
+        body.Padding = UiTheme.Pad(22, 16, 22, 12);
+        RowHeight(body, 110);
+        RowHeight(body, 104);
+        RowHeight(body, 0);
+        root.Controls.Add(body, 0, 1);
+
+        // --- Card 1: Collect Input Card ---
+        var collectCard = new CardPanel { Dock = DockStyle.Fill, Margin = UiTheme.Pad(0, 0, 0, 12), Padding = UiTheme.Pad(18, 12, 18, 14) };
+        var collect = MakeLayout(4, 100, 0, 0, 0);
+        RowAuto(collect);
+        RowHeight(collect, 0);
+
+        var collectHeader = MakeLayout(2, 0, 100);
+        collectHeader.AutoSize = true;
+        collectHeader.Dock = DockStyle.Top;
+        collectHeader.Margin = UiTheme.Pad(0, 0, 0, 6);
+        collectHeader.Controls.Add(LabelFor("目标账号", 9.5f, true, UiTheme.Ink), 0, 0);
+        var inputHint = LabelFor("支持个人主页链接、tb. 开头 portrait 或百度用户名", 8.5f, false, UiTheme.Faint);
+        inputHint.Margin = UiTheme.Pad(10, 1, 0, 0);
+        collectHeader.Controls.Add(inputHint, 1, 0);
+        collect.Controls.Add(collectHeader, 0, 0);
+        collect.SetColumnSpan(collectHeader, 4);
+
+        var targetWrap = new RoundedInput(target, 36, 9.8f);
+        targetWrap.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        targetWrap.Margin = UiTheme.Pad(0, 2, 14, 0);
+        target.AccessibleName = "贴吧主页或用户名";
+
+        grades.Anchor = AnchorStyles.Left;
+        grades.Font = UiTheme.Face(9.2f, false);
+        grades.ForeColor = UiTheme.InkSoft;
+        grades.BackColor = UiTheme.Surface;
+        grades.Margin = UiTheme.Pad(0, 2, 14, 0);
+
+        start.Anchor = AnchorStyles.Left;
+        start.Margin = UiTheme.Pad(0, 2, 8, 0);
+        start.FitWidth(100);
+
+        stop.Anchor = AnchorStyles.Left;
+        stop.Margin = UiTheme.Pad(0, 2, 0, 0);
+        stop.FitWidth(74);
+
+        collect.Controls.Add(targetWrap, 0, 1);
+        collect.Controls.Add(grades, 1, 1);
+        collect.Controls.Add(start, 2, 1);
+        collect.Controls.Add(stop, 3, 1);
+        collectCard.Controls.Add(collect);
+        body.Controls.Add(collectCard, 0, 0);
+
+        // --- Card 2: KPI Metric Cards ---
+        var stats = MakeLayout(4, 25, 25, 25, 25);
+        stats.Margin = UiTheme.Pad(0, 0, 0, 12);
+        var labels = new[] { "公开回复", "涉及贴吧", "有等级的回复", "缺等级的回复" };
+        var numbers = new[] { total, forums, found, missing };
+        var accents = new[] { UiTheme.Brand, UiTheme.BrandCyan, UiTheme.Emerald, UiTheme.Amber };
+
+        for (int i = 0; i < 4; i++) {
+            var card = new CardPanel {
+                Dock = DockStyle.Fill, AccentStrip = accents[i],
+                Padding = UiTheme.Pad(16, 12, 14, 10),
+                Margin = UiTheme.Pad(i == 0 ? 0 : 6, 0, i == 3 ? 0 : 6, 0)
+            };
+            var inner = MakeLayout(1, 100);
+            RowAuto(inner);
+            RowHeight(inner, 0);
+
+            if (i == 2) {
+                var capRow = MakeLayout(2, 100, 0);
+                capRow.AutoSize = true;
+                capRow.Dock = DockStyle.Top;
+                capRow.Margin = UiTheme.Pad(0, 0, 0, 4);
+                capRow.Controls.Add(LabelFor(labels[i], 9f, false, UiTheme.Muted), 0, 0);
+                rateBadge.Anchor = AnchorStyles.Right;
+                capRow.Controls.Add(rateBadge, 1, 0);
+                inner.Controls.Add(capRow, 0, 0);
+            } else {
+                var cap = LabelFor(labels[i], 9f, false, UiTheme.Muted);
+                cap.Margin = UiTheme.Pad(0, 0, 0, 4);
+                inner.Controls.Add(cap, 0, 0);
+            }
+            inner.Controls.Add(numbers[i], 0, 1);
+            card.Controls.Add(inner);
+            stats.Controls.Add(card, i, 0);
+        }
+        body.Controls.Add(stats, 0, 1);
+
+        // --- Card 3: Unified Toolbar + Table Workspace Card ---
+        var dataCard = new CardPanel { Dock = DockStyle.Fill, Padding = UiTheme.Pad(2, 6, 2, 8), Margin = new Padding(0) };
+        var dataLayout = MakeLayout(1, 100);
+        RowHeight(dataLayout, 64);
+        RowHeight(dataLayout, 0);
+
+        // Integrated Toolbar inside dataCard
+        var toolbarWrap = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.Surface, Padding = UiTheme.Pad(16, 10, 16, 10) };
+        toolbarWrap.Paint += (s, e) => {
+            using (var pen = new Pen(UiTheme.Border, 1f))
+                e.Graphics.DrawLine(pen, 0, toolbarWrap.Height - 1, toolbarWrap.Width, toolbarWrap.Height - 1);
+        };
+        var bar = MakeLayout(5, 0, 100, 0, 0, 0);
+
+        // Segmented tab track (dynamically measured for crisp fit at any DPI)
+        byForum.Padding = UiTheme.Pad(12, 0, 12, 0);
+        byPost.Padding = UiTheme.Pad(12, 0, 12, 0);
+        byForum.FitWidth(86);
+        byPost.FitWidth(86);
+        int tabW = Math.Max(byForum.Width, byPost.Width);
+        int segPad = UiTheme.S(3);
+        int segGap = UiTheme.S(2);
+        int segH = UiTheme.S(36);
+        int tabH = segH - segPad * 2;
+        var segTrack = new Panel {
+            Height = segH, Width = tabW * 2 + segPad * 2 + segGap,
+            Margin = UiTheme.Pad(0, 0, 14, 0), BackColor = UiTheme.Surface, Anchor = AnchorStyles.Left
+        };
+        segTrack.Paint += (s, e) => {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            e.Graphics.Clear(UiTheme.Surface);
+            using (var path = UiTheme.RoundRect(new RectangleF(0.5f, 0.5f, segTrack.Width - 1.5f, segTrack.Height - 1.5f), UiTheme.Sf(9f)))
+            using (var brush = new SolidBrush(UiTheme.SegmentTrack)) {
+                e.Graphics.FillPath(brush, path);
+            }
+        };
+        byForum.CanvasOverride = UiTheme.SegmentTrack;
+        byPost.CanvasOverride = UiTheme.SegmentTrack;
+        byForum.SetBounds(segPad, segPad, tabW, tabH);
+        byPost.SetBounds(segPad + tabW + segGap, segPad, tabW, tabH);
+        segTrack.Controls.Add(byForum);
+        segTrack.Controls.Add(byPost);
+        bar.Controls.Add(segTrack, 0, 0);
+
+        // Search input
+        var searchWrap = new RoundedInput(search, 36, 9.5f);
+        searchWrap.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        searchWrap.Margin = UiTheme.Pad(0, 0, 10, 0);
+        search.AccessibleName = "搜索结果";
+        bar.Controls.Add(searchWrap, 1, 0);
+
+        // Forum filter dropdown inside sleek rounded frame (vertically centered at any DPI)
+        var comboWrap = new Panel {
+            Width = UiTheme.S(168), Height = UiTheme.S(36),
+            Anchor = AnchorStyles.Left, Margin = UiTheme.Pad(0, 0, 10, 0), BackColor = UiTheme.Surface
+        };
+        comboWrap.Paint += (s, e) => {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            e.Graphics.Clear(UiTheme.Surface);
+            using (var path = UiTheme.RoundRect(new RectangleF(0.5f, 0.5f, comboWrap.Width - 1.5f, comboWrap.Height - 1.5f), UiTheme.Sf(8f))) {
+                using (var fill = new SolidBrush(UiTheme.Surface)) e.Graphics.FillPath(fill, path);
+                using (var pen = new Pen(UiTheme.BorderStrong, 1f)) e.Graphics.DrawPath(pen, path);
+            }
+        };
+        forum.Font = UiTheme.Face(9.2f, false);
+        forum.BackColor = UiTheme.Surface;
+        forum.ForeColor = UiTheme.Ink;
+        forum.AccessibleName = "按贴吧筛选";
+        Action layoutCombo = () => {
+            int ch = forum.Height;
+            int y = Math.Max(UiTheme.S(2), (comboWrap.Height - ch) / 2);
+            int padX = UiTheme.S(6);
+            forum.SetBounds(padX, y, Math.Max(UiTheme.S(40), comboWrap.Width - padX * 2), ch);
+        };
+        comboWrap.Controls.Add(forum);
+        comboWrap.Resize += (s, e) => layoutCombo();
+        layoutCombo();
+        bar.Controls.Add(comboWrap, 2, 0);
+
+        onlyMissing.Font = UiTheme.Face(9f, false);
+        onlyMissing.ForeColor = UiTheme.InkSoft;
+        onlyMissing.BackColor = UiTheme.Surface;
+        onlyMissing.Margin = UiTheme.Pad(2, 0, 12, 0);
+        bar.Controls.Add(onlyMissing, 3, 0);
+
+        excel.Anchor = AnchorStyles.Left;
+        excel.FitWidth(104);
+        bar.Controls.Add(excel, 4, 0);
+
+        toolbarWrap.Controls.Add(bar);
+        dataLayout.Controls.Add(toolbarWrap, 0, 0);
+
+        // Table styling
+        EnableDoubleBuffer(table);
+        table.Dock = DockStyle.Fill;
+        table.VirtualMode = true;
+        table.ReadOnly = true;
+        table.AllowUserToAddRows = false;
+        table.AllowUserToDeleteRows = false;
+        table.MultiSelect = false;
+        table.AllowUserToResizeRows = false;
+        table.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+        table.AutoGenerateColumns = false;
+        table.BackgroundColor = UiTheme.Surface;
+        table.BorderStyle = BorderStyle.None;
+        table.RowHeadersVisible = false;
+        table.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
+        table.GridColor = UiTheme.Divider;
+        table.EnableHeadersVisualStyles = false;
+        table.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None;
+        table.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
+        table.ColumnHeadersHeight = UiTheme.S(40);
+        table.ColumnHeadersDefaultCellStyle.BackColor = UiTheme.SurfaceAlt;
+        table.ColumnHeadersDefaultCellStyle.ForeColor = UiTheme.Muted;
+        table.ColumnHeadersDefaultCellStyle.Font = UiTheme.Face(8.8f, true);
+        table.ColumnHeadersDefaultCellStyle.Padding = UiTheme.Pad(12, 0, 8, 0);
+        table.DefaultCellStyle.Font = UiTheme.Face(9.4f, false);
+        table.DefaultCellStyle.ForeColor = UiTheme.Ink;
+        table.DefaultCellStyle.BackColor = UiTheme.Surface;
+        table.DefaultCellStyle.Padding = UiTheme.Pad(12, 0, 8, 0);
+        table.DefaultCellStyle.SelectionBackColor = UiTheme.SurfaceSelect;
+        table.DefaultCellStyle.SelectionForeColor = UiTheme.Ink;
+        table.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(251, 252, 254);
+        table.RowTemplate.Height = UiTheme.S(40);
+
+        resultHost.Padding = UiTheme.Pad(0, 0, 0, 4);
+        resultHost.Controls.Add(table);
+        empty.Dock = DockStyle.Fill;
+        empty.AutoSize = false;
+        empty.TextAlign = ContentAlignment.MiddleCenter;
+        empty.ForeColor = UiTheme.Muted;
+        empty.BackColor = UiTheme.Surface;
+        resultHost.Controls.Add(empty);
+
+        dataLayout.Controls.Add(resultHost, 0, 1);
+        dataCard.Controls.Add(dataLayout);
+        body.Controls.Add(dataCard, 0, 2);
+
+        // === Bottom Footer ===
+        var foot = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.Surface, Margin = new Padding(0) };
+        busyRail.Paint += (s, e) => {
+            e.Graphics.Clear(UiTheme.Border);
+            if (!isBusy) return;
+            int barW = Math.Max(UiTheme.S(140), busyRail.Width / 4);
+            int x = (pulsePos % (busyRail.Width + barW)) - barW;
+            var seg = new RectangleF(x, 0, barW, busyRail.Height);
+            using (var grad = new LinearGradientBrush(seg, UiTheme.Brand, UiTheme.BrandCyan, 0f)) {
+                e.Graphics.FillRectangle(grad, seg);
+            }
+        };
+        foot.Controls.Add(busyRail);
+
+        var footInner = MakeLayout(3, 0, 100, 0);
+        footInner.Padding = UiTheme.Pad(22, 0, 22, 0);
+
+        statusDot.Anchor = AnchorStyles.Left;
+        statusDot.Paint += (s, e) => {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            int d = Math.Max(7, UiTheme.S(8));
+            int off = (statusDot.Width - d) / 2;
+            using (var b = new SolidBrush(dotColor)) e.Graphics.FillEllipse(b, off, off, d, d);
+        };
+        status.Dock = DockStyle.Fill;
+        status.AutoSize = false;
+        status.AutoEllipsis = true;
+        status.TextAlign = ContentAlignment.MiddleLeft;
+        var shortcutHint = LabelFor("双击行查看详情 · Enter 打开", 8.5f, false, UiTheme.Faint);
+        shortcutHint.Anchor = AnchorStyles.Right;
+
+        footInner.Controls.Add(statusDot, 0, 0);
+        footInner.Controls.Add(status, 1, 0);
+        footInner.Controls.Add(shortcutHint, 2, 0);
+        foot.Controls.Add(footInner);
+        root.Controls.Add(foot, 0, 2);
+
+        // === Events ===
+        pulseTimer.Tick += (s, e) => { pulsePos += UiTheme.S(14); busyRail.Invalidate(); };
+        import.Click += (s, e) => OpenLocal();
+        start.Click += async (s, e) => await Collect();
+        stop.Click += (s, e) => { if (active != null) { active.Cancel(); SetStatus("正在保存已取得的记录…", UiTheme.Amber); } };
+        enrich.Click += async (s, e) => await Recheck();
+        excel.Click += (s, e) => ExportWorkbook();
+        byForum.Click += (s, e) => Switch(false);
+        byPost.Click += (s, e) => Switch(true);
+        search.TextChanged += (s, e) => { if (!refreshing) RefreshTable(); };
+        forum.SelectedIndexChanged += (s, e) => { if (!refreshing) RefreshTable(); };
+        onlyMissing.CheckedChanged += (s, e) => { if (!refreshing) RefreshTable(); };
+        table.CellValueNeeded += CellValue;
+        table.CellPainting += PaintCell;
+        table.CellMouseEnter += (s, e) => {
+            if (e.RowIndex != hoverRow) {
+                int prev = hoverRow; hoverRow = e.RowIndex;
+                if (prev >= 0 && prev < table.RowCount) table.InvalidateRow(prev);
+                if (hoverRow >= 0 && hoverRow < table.RowCount) table.InvalidateRow(hoverRow);
+            }
+        };
+        table.MouseLeave += (s, e) => {
+            if (hoverRow >= 0 && hoverRow < table.RowCount) {
+                int prev = hoverRow; hoverRow = -1; table.InvalidateRow(prev);
+            } else hoverRow = -1;
+        };
+        table.CellDoubleClick += (s, e) => Activate(e.RowIndex);
+        table.KeyDown += (s, e) => {
+            if (e.KeyCode == Keys.Enter && table.CurrentRow != null) {
+                e.Handled = true; e.SuppressKeyPress = true; Activate(table.CurrentRow.Index);
+            }
+        };
+        FormClosing += (s, e) => {
+            if (active != null) {
+                closeAfterCancel = true; e.Cancel = true; active.Cancel();
+                SetStatus("正在保存已取得的记录并关闭…", UiTheme.Amber);
+            }
+        };
+        target.KeyDown += async (s, e) => {
+            if (e.KeyCode == Keys.Enter && start.Enabled) { e.SuppressKeyPress = true; await Collect(); }
+        };
+        HandleCreated += (s, e) => ApplyModernCaption();
+        Shown += (s, e) => {
+            layoutCombo();
+            Cue(target, "粘贴个人主页链接，或输入百度用户名");
+            Cue(search, "搜索吧名、帖子标题或发言内容");
+        };
+
+        UpdateData();
+        Busy(false);
+        Switch(false);
+    }
+
+    void Busy(bool on)
+    {
+        isBusy = on;
+        start.Enabled = import.Enabled = enrich.Enabled = target.Enabled = grades.Enabled = !on;
+        stop.Enabled = on;
+        excel.Enabled = !on && data.Count > 0;
+        if (on) {
+            pulsePos = 0;
+            pulseTimer.Start();
+            dotColor = UiTheme.Brand;
+        } else {
+            pulseTimer.Stop();
+            dotColor = UiTheme.Emerald;
+        }
+        statusDot.Invalidate();
+        busyRail.Invalidate();
+    }
+
+    void Switch(bool posts)
+    {
+        detail = posts;
+        byPost.SetStyleKind(detail ? PillStyle.SegmentActive : PillStyle.SegmentIdle);
+        byForum.SetStyleKind(!detail ? PillStyle.SegmentActive : PillStyle.SegmentIdle);
+        onlyMissing.Visible = detail;
+        hoverRow = -1;
+        table.RowCount = 0;
+        table.Columns.Clear();
+        var titles = detail
+            ? new[] { "贴吧", "发言时间", "等级", "发言内容", "核验说明" }
+            : new[] { "贴吧", "回复数", "有等级", "缺等级", "观测到的等级", "最近发言" };
+        var weights = detail ? new[] { 16, 17, 9, 38, 20 } : new[] { 26, 11, 11, 11, 18, 23 };
+        for (int i = 0; i < titles.Length; i++) {
+            var col = new DataGridViewTextBoxColumn {
+                HeaderText = titles[i], AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
+                FillWeight = weights[i], SortMode = DataGridViewColumnSortMode.NotSortable
+            };
+            if (!detail && (i == 1 || i == 2 || i == 3)) {
+                col.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
+                col.HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleRight;
+            }
+            if (detail && i == 2) {
+                col.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+                col.HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleCenter;
+            }
+            table.Columns.Add(col);
+        }
         RefreshTable();
     }
-    void UpdateData(){
-        groups=Reports.Groups(data);int graded=groups.Sum(g=>g.Graded);
-        total.Text=data.Count.ToString("N0");forums.Text=groups.Count(g=>g.Name!="").ToString("N0");found.Text=graded.ToString("N0");missing.Text=(data.Count-graded).ToString("N0");
-        string selection=forum.SelectedIndex>0?forum.SelectedItem.ToString():null;
-        refreshing=true;forum.BeginUpdate();forum.Items.Clear();forum.Items.Add("全部贴吧");
-        foreach(var g in groups.Where(g=>g.Name!=""))forum.Items.Add(g.Name);
-        if(groups.Any(g=>g.Name==""))forum.Items.Add(MissingForumLabel);
-        forum.SelectedIndex=selection!=null && forum.Items.IndexOf(selection)>0?forum.Items.IndexOf(selection):0;forum.EndUpdate();refreshing=false;
-        excel.Enabled=active==null && data.Count>0;RefreshTable();
+
+    void PaintCell(object sender, DataGridViewCellPaintingEventArgs e)
+    {
+        if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
+
+        bool selected = (e.State & DataGridViewElementStates.Selected) != 0;
+        bool hovered = !selected && e.RowIndex == hoverRow;
+        Color bg = selected ? UiTheme.SurfaceSelect
+            : (hovered ? UiTheme.SurfaceHover : (e.RowIndex % 2 == 1 ? Color.FromArgb(251, 252, 254) : UiTheme.Surface));
+
+        using (var bgBrush = new SolidBrush(bg)) e.Graphics.FillRectangle(bgBrush, e.CellBounds);
+        using (var linePen = new Pen(UiTheme.Divider, 1f))
+            e.Graphics.DrawLine(linePen, e.CellBounds.Left, e.CellBounds.Bottom - 1, e.CellBounds.Right, e.CellBounds.Bottom - 1);
+
+        string text = Convert.ToString(e.Value, CultureInfo.InvariantCulture) ?? "";
+
+        if (detail && e.ColumnIndex == 2) {
+            bool hasLevel = text.Length > 0 && text != "—";
+            string pillText = hasLevel ? "Lv." + text : "缺失";
+            Color pFg = hasLevel ? UiTheme.Emerald : UiTheme.Amber;
+            Color pFill = hasLevel ? UiTheme.EmeraldTint : UiTheme.AmberTint;
+            Color pBorder = hasLevel ? UiTheme.EmeraldBorder : UiTheme.AmberBorder;
+
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            var f = UiTheme.Face(8.3f, true);
+            var sz = TextRenderer.MeasureText(pillText, f, new Size(UiTheme.S(120), UiTheme.S(32)), TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            int pw = Math.Min(e.CellBounds.Width - UiTheme.S(10), sz.Width + UiTheme.S(14));
+            int ph = Math.Min(e.CellBounds.Height - UiTheme.S(8), Math.Max(UiTheme.S(22), sz.Height + UiTheme.S(4)));
+            var pr = new RectangleF(
+                e.CellBounds.X + (e.CellBounds.Width - pw) / 2f,
+                e.CellBounds.Y + (e.CellBounds.Height - ph) / 2f,
+                pw, ph);
+            using (var path = UiTheme.RoundRect(pr, ph / 2f)) {
+                using (var fb = new SolidBrush(pFill)) e.Graphics.FillPath(fb, path);
+                using (var pen = new Pen(pBorder, 1f)) e.Graphics.DrawPath(pen, path);
+            }
+            TextRenderer.DrawText(e.Graphics, pillText, f, Rectangle.Round(pr), pFg,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            e.Handled = true;
+            return;
+        }
+
+        Font cellFont = table.DefaultCellStyle.Font;
+        Color fg = UiTheme.Ink;
+        TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
+
+        if (!detail) {
+            if (e.ColumnIndex == 0) { cellFont = UiTheme.Face(9.4f, true); }
+            else if (e.ColumnIndex == 1) { flags |= TextFormatFlags.Right; cellFont = UiTheme.Face(9.4f, true); }
+            else if (e.ColumnIndex == 2) { flags |= TextFormatFlags.Right; fg = UiTheme.Emerald; cellFont = UiTheme.Face(9.4f, true); }
+            else if (e.ColumnIndex == 3) {
+                flags |= TextFormatFlags.Right;
+                fg = text != "0" ? UiTheme.Amber : UiTheme.Faint;
+                cellFont = UiTheme.Face(9.4f, text != "0");
+            } else if (e.ColumnIndex == 4) {
+                fg = text == "—" ? UiTheme.Faint : UiTheme.Brand;
+                cellFont = UiTheme.Face(9.2f, text != "—");
+            } else if (e.ColumnIndex == 5) { fg = UiTheme.Muted; }
+        } else {
+            if (e.ColumnIndex == 0) { cellFont = UiTheme.Face(9.2f, true); }
+            else if (e.ColumnIndex == 1) { fg = UiTheme.Muted; }
+            else if (e.ColumnIndex == 4) { fg = UiTheme.Muted; cellFont = UiTheme.Face(8.6f, false); }
+        }
+
+        int padL = UiTheme.S(12), padR = UiTheme.S(8);
+        var textRect = new Rectangle(e.CellBounds.X + padL, e.CellBounds.Y, Math.Max(4, e.CellBounds.Width - padL - padR), e.CellBounds.Height);
+        TextRenderer.DrawText(e.Graphics, text, cellFont, textRect, fg, flags);
+        e.Handled = true;
     }
-    bool ContainsText(string v,string term){return v.IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0;}
-    void RefreshTable(){
-        string term=search.Text.Trim(),selected=forum.SelectedIndex>0?forum.SelectedItem.ToString():null;
-        if(selected==MissingForumLabel)selected="";
-        var set=groups.Where(g=>selected==null||g.Name==selected);
-        if(detail) filtered=set.SelectMany(g=>g.Replies).Where(r=>(!onlyMissing.Checked||!Reports.HasGrade(r)) &&
-            (ContainsText(r[4],term)||ContainsText(r[6],term)||ContainsText(r[5],term))).ToList();
-        else visibleGroups=set.Where(g=>ContainsText(g.Name,term)||g.Replies.Any(r=>ContainsText(r[6],term))).ToList();
-        int count=detail?filtered.Count:visibleGroups.Count;
-        if(table.Columns.Count>0){table.RowCount=count;table.Invalidate();}
-        empty.Visible=count==0;if(count==0){empty.Text=data.Count==0?"输入贴吧主页或用户名开始采集，也可以打开已有 CSV。":"没有匹配的记录";empty.BringToFront();}
-        forum.Enabled=data.Count>0;
+
+    void UpdateData()
+    {
+        groups = Reports.Groups(data);
+        int graded = groups.Sum(g => g.Graded);
+        int missCount = data.Count - graded;
+        total.Text = data.Count.ToString("N0");
+        forums.Text = groups.Count(g => g.Name != "").ToString("N0");
+        found.Text = graded.ToString("N0");
+        missing.Text = missCount.ToString("N0");
+        missing.ForeColor = missCount > 0 ? UiTheme.Amber : UiTheme.Faint;
+        rateBadge.Text = data.Count > 0 ? String.Format(CultureInfo.InvariantCulture, "{0:0.0}%", graded * 100.0 / data.Count) : "";
+
+        string selection = forum.SelectedIndex > 0 ? forum.SelectedItem.ToString() : null;
+        refreshing = true;
+        forum.BeginUpdate();
+        forum.Items.Clear();
+        forum.Items.Add("全部贴吧");
+        foreach (var g in groups.Where(g => g.Name != "")) forum.Items.Add(g.Name);
+        if (groups.Any(g => g.Name == "")) forum.Items.Add(MissingForumLabel);
+        forum.SelectedIndex = selection != null && forum.Items.IndexOf(selection) > 0 ? forum.Items.IndexOf(selection) : 0;
+        forum.EndUpdate();
+        refreshing = false;
+        excel.Enabled = active == null && data.Count > 0;
+        RefreshTable();
     }
-    void CellValue(object sender,DataGridViewCellValueEventArgs e){
-        if(e.RowIndex<0 || e.ColumnIndex<0)return;
-        if(detail && e.RowIndex<filtered.Count){var r=filtered[e.RowIndex];e.Value=new[]{r[4],r[2],Reports.HasGrade(r)?r[8]:"—",r[6],r[9]}[e.ColumnIndex];}
-        if(!detail && e.RowIndex<visibleGroups.Count){var g=visibleGroups[e.RowIndex];
-            e.Value=new[]{g.Name==""?MissingForumLabel:g.Name,g.Replies.Count.ToString(),g.Graded.ToString(),(g.Replies.Count-g.Graded).ToString(),g.Levels==""?"—":g.Levels,g.Latest}[e.ColumnIndex];}
+
+    bool ContainsText(string v, string term) { return v.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0; }
+
+    void RefreshTable()
+    {
+        string term = search.Text.Trim(), selected = forum.SelectedIndex > 0 ? forum.SelectedItem.ToString() : null;
+        if (selected == MissingForumLabel) selected = "";
+        var set = groups.Where(g => selected == null || g.Name == selected);
+        if (detail) {
+            filtered = set.SelectMany(g => g.Replies).Where(r => (!onlyMissing.Checked || !Reports.HasGrade(r)) &&
+                (ContainsText(r[4], term) || ContainsText(r[6], term) || ContainsText(r[5], term))).ToList();
+        } else {
+            visibleGroups = set.Where(g => ContainsText(g.Name, term) || g.Replies.Any(r => ContainsText(r[6], term))).ToList();
+        }
+        int count = detail ? filtered.Count : visibleGroups.Count;
+        hoverRow = -1;
+        if (table.Columns.Count > 0) { table.RowCount = count; table.Invalidate(); }
+        empty.Visible = count == 0;
+        if (count == 0) {
+            empty.Text = data.Count == 0
+                ? "在上方输入贴吧个人主页链接或用户名开始采集，或点击右上角「打开 CSV」"
+                : "没有匹配的记录，试试清空搜索词或切换贴吧筛选";
+            empty.BringToFront();
+        }
+        forum.Enabled = data.Count > 0;
     }
-    void Activate(int index){
-        if(index<0)return;
-        if(!detail){
-            if(index>=visibleGroups.Count)return;
-            string name=visibleGroups[index].Name;
-            string targetItem=name==""?MissingForumLabel:name;
-            refreshing=true;
-            try{
-                search.Clear();onlyMissing.Checked=false;
-                if(forum.Items.IndexOf(targetItem)>=0)forum.SelectedItem=targetItem;
-            }finally{refreshing=false;}
+
+    void CellValue(object sender, DataGridViewCellValueEventArgs e)
+    {
+        if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
+        if (detail && e.RowIndex < filtered.Count) {
+            var r = filtered[e.RowIndex];
+            e.Value = new[] { r[4] == "" ? MissingForumLabel : r[4], r[2], Reports.HasGrade(r) ? r[8] : "—", r[6], r[9] }[e.ColumnIndex];
+        }
+        if (!detail && e.RowIndex < visibleGroups.Count) {
+            var g = visibleGroups[e.RowIndex];
+            e.Value = new[] {
+                g.Name == "" ? MissingForumLabel : g.Name,
+                g.Replies.Count.ToString(), g.Graded.ToString(), (g.Replies.Count - g.Graded).ToString(),
+                g.Levels == "" ? "—" : g.Levels, g.Latest
+            }[e.ColumnIndex];
+        }
+    }
+
+    void Activate(int index)
+    {
+        if (index < 0) return;
+        if (!detail) {
+            if (index >= visibleGroups.Count) return;
+            string name = visibleGroups[index].Name;
+            string targetItem = name == "" ? MissingForumLabel : name;
+            refreshing = true;
+            try {
+                search.Clear();
+                onlyMissing.Checked = false;
+                if (forum.Items.IndexOf(targetItem) >= 0) forum.SelectedItem = targetItem;
+            } finally { refreshing = false; }
             Switch(true);
             return;
         }
-        if(index>=filtered.Count)return;
-        var r=filtered[index];
-        using(var dlg=new Form{Text="发言详情",Font=Font,Size=new Size(670,430),MinimumSize=new Size(450,330),StartPosition=FormStartPosition.CenterParent,BackColor=Paper}){
-            var layout=MakeLayout(1,100);layout.Padding=new Padding(20);RowHeight(layout,39);RowHeight(layout,31);RowHeight(layout,0);RowHeight(layout,50);
-            var head=LabelFor((r[4]==""?MissingForumLabel:r[4])+"   /   "+(Reports.HasGrade(r)?r[8]+" 级":"等级缺失"),13,true);layout.Controls.Add(head,0,0);
-            layout.Controls.Add(LabelFor(r[2]+"    "+r[1]+"    "+r[3],9,false),0,1);
-            layout.Controls.Add(new TextBox{Text=r[6],ReadOnly=true,Multiline=true,Dock=DockStyle.Fill,ScrollBars=ScrollBars.Vertical,BackColor=Color.White},0,2);
-            var link=ButtonFor("打开原帖",true);link.Enabled=Reports.PublicLink(r[7]);link.Click+=(s,e)=>{try{Process.Start(new ProcessStartInfo(r[7]){UseShellExecute=true});}catch(Exception ex){MessageBox.Show(dlg,ex.Message);}};
-            layout.Controls.Add(link,0,3);dlg.Controls.Add(layout);dlg.ShowDialog(this);
+        if (index >= filtered.Count) return;
+        var r = filtered[index];
+        using (var dlg = new Form {
+            Text = "发言详情", Font = Font, Icon = Icon, AutoScaleMode = AutoScaleMode.None,
+            Size = new Size(UiTheme.S(700), UiTheme.S(470)),
+            MinimumSize = new Size(UiTheme.S(500), UiTheme.S(360)),
+            StartPosition = FormStartPosition.CenterParent, BackColor = UiTheme.Canvas
+        }) {
+            var outer = new Panel { Dock = DockStyle.Fill, Padding = UiTheme.Pad(18), BackColor = UiTheme.Canvas };
+            var wrap = new CardPanel { Dock = DockStyle.Fill, Padding = UiTheme.Pad(22, 18, 22, 18) };
+            var layout = MakeLayout(1, 100);
+            RowAuto(layout);
+            RowAuto(layout);
+            RowAuto(layout);
+            RowHeight(layout, 0);
+            RowHeight(layout, 50);
+
+            var headRow = Flow();
+            headRow.Margin = UiTheme.Pad(0, 0, 0, 4);
+            var forumLbl = LabelFor(r[4] == "" ? MissingForumLabel : r[4], 13.5f, true, UiTheme.Ink);
+            forumLbl.Margin = UiTheme.Pad(0, 0, 10, 0);
+            bool hasLv = Reports.HasGrade(r);
+            var lvBadge = new BadgeLabel(
+                hasLv ? "Lv." + r[8] : "等级缺失",
+                hasLv ? UiTheme.Emerald : UiTheme.Amber,
+                hasLv ? UiTheme.EmeraldTint : UiTheme.AmberTint,
+                hasLv ? UiTheme.EmeraldBorder : UiTheme.AmberBorder);
+            lvBadge.Anchor = AnchorStyles.Left;
+            headRow.Controls.Add(forumLbl);
+            headRow.Controls.Add(lvBadge);
+            layout.Controls.Add(headRow, 0, 0);
+
+            var metaLbl = LabelFor(r[2] + "   ·   " + r[1] + "   ·   " + r[3], 9f, false, UiTheme.Muted);
+            metaLbl.Margin = UiTheme.Pad(0, 0, 0, 4);
+            layout.Controls.Add(metaLbl, 0, 1);
+
+            string titleText = String.IsNullOrWhiteSpace(r[5]) ? "" : "原帖标题：" + r[5];
+            var threadLbl = LabelFor(titleText, 8.8f, false, UiTheme.InkSoft);
+            threadLbl.AutoEllipsis = true;
+            threadLbl.AutoSize = false;
+            threadLbl.Height = UiTheme.S(22);
+            threadLbl.Dock = DockStyle.Top;
+            layout.Controls.Add(threadLbl, 0, 2);
+
+            var boxHost = new Panel { Dock = DockStyle.Fill, Padding = UiTheme.Pad(12), BackColor = UiTheme.SurfaceAlt, Margin = UiTheme.Pad(0, 8, 0, 10) };
+            boxHost.Paint += (s, e) => {
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using (var p = UiTheme.RoundRect(new RectangleF(0.5f, 0.5f, boxHost.Width - 1.5f, boxHost.Height - 1.5f), UiTheme.Sf(8f)))
+                using (var pen = new Pen(UiTheme.Border, 1f)) e.Graphics.DrawPath(pen, p);
+            };
+            var contentBox = new TextBox {
+                Text = r[6], ReadOnly = true, Multiline = true, BorderStyle = BorderStyle.None,
+                Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical,
+                BackColor = UiTheme.SurfaceAlt, ForeColor = UiTheme.Ink, Font = UiTheme.Face(10f, false)
+            };
+            boxHost.Controls.Add(contentBox);
+            layout.Controls.Add(boxHost, 0, 3);
+
+            var actions = Flow();
+            actions.Anchor = AnchorStyles.Right;
+            var copyBtn = new PillButton("复制正文", PillStyle.Secondary, 34);
+            copyBtn.Margin = UiTheme.Pad(0, 8, 10, 0);
+            copyBtn.FitWidth(96);
+            copyBtn.Click += (s, e) => {
+                try { Clipboard.SetText(r[6]); copyBtn.Text = "已复制"; } catch {}
+            };
+            var linkBtn = new PillButton("打开原帖", PillStyle.Primary, 34);
+            linkBtn.Margin = UiTheme.Pad(0, 8, 0, 0);
+            linkBtn.FitWidth(96);
+            linkBtn.Enabled = Reports.PublicLink(r[7]);
+            linkBtn.Click += (s, e) => {
+                try { Process.Start(new ProcessStartInfo(r[7]) { UseShellExecute = true }); }
+                catch (Exception ex) { MessageBox.Show(dlg, ex.Message); }
+            };
+            actions.Controls.Add(copyBtn);
+            actions.Controls.Add(linkBtn);
+            layout.Controls.Add(actions, 0, 4);
+
+            wrap.Controls.Add(layout);
+            outer.Controls.Add(wrap);
+            dlg.Controls.Add(outer);
+            dlg.ShowDialog(this);
         }
     }
-    public void LoadLocal(string path){
-        var loaded=Reports.Read(path);data.Clear();data.AddRange(loaded);fileLabel=Path.GetFileNameWithoutExtension(path);
-        ResetFilters();UpdateData();Switch(false);status.Text="已打开 "+Path.GetFileName(path)+"    双击贴吧可查看发言。";
+
+    public void LoadLocal(string path)
+    {
+        var loaded = Reports.Read(path);
+        data.Clear();
+        data.AddRange(loaded);
+        fileLabel = Path.GetFileNameWithoutExtension(path);
+        ResetFilters();
+        UpdateData();
+        Switch(false);
+        SetStatus("已打开 " + Path.GetFileName(path) + "   ·   双击贴吧行即可查看该吧发言明细", UiTheme.Emerald);
     }
-    void ResetFilters(){refreshing=true;search.Clear();onlyMissing.Checked=false;if(forum.Items.Count>0)forum.SelectedIndex=0;refreshing=false;}
-    void OpenLocal(){
-        using(var dlg=new OpenFileDialog{Filter="贴吧回复或统计 (*.csv)|*.csv",Title="打开已有结果"}){
-            if(dlg.ShowDialog(this)!=DialogResult.OK)return;try{LoadLocal(dlg.FileName);}catch(Exception ex){status.Text=ex.Message;}
+
+    void ResetFilters()
+    {
+        refreshing = true;
+        search.Clear();
+        onlyMissing.Checked = false;
+        if (forum.Items.Count > 0) forum.SelectedIndex = 0;
+        refreshing = false;
+    }
+
+    void OpenLocal()
+    {
+        using (var dlg = new OpenFileDialog { Filter = "贴吧回复或统计 (*.csv)|*.csv", Title = "打开已有结果" }) {
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            try { LoadLocal(dlg.FileName); } catch (Exception ex) { SetStatus(ex.Message, UiTheme.Rose); }
         }
     }
-    void ExportWorkbook(){
-        using(var dlg=new SaveFileDialog{Filter="Excel 工作簿 (*.xlsx)|*.xlsx",FileName=(fileLabel==""?"贴吧回复统计":fileLabel)+"_工作簿.xlsx"}){
-            if(dlg.ShowDialog(this)!=DialogResult.OK)return;
-            try{WorkbookReport.Save(dlg.FileName,data);status.Text="已导出 "+data.Count+" 条回复至 "+dlg.FileName;}catch(Exception ex){status.Text="导出失败。"+ex.Message;}
+
+    void ExportWorkbook()
+    {
+        using (var dlg = new SaveFileDialog { Filter = "Excel 工作簿 (*.xlsx)|*.xlsx", FileName = (fileLabel == "" ? "贴吧回复统计" : fileLabel) + "_工作簿.xlsx" }) {
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            try {
+                WorkbookReport.Save(dlg.FileName, data);
+                SetStatus("已导出 " + data.Count + " 条回复至 " + dlg.FileName, UiTheme.Emerald);
+            } catch (Exception ex) {
+                SetStatus("导出失败。" + ex.Message, UiTheme.Rose);
+            }
         }
     }
-    async Task Collect(){
-        if(active!=null)return;
-        try{
-            var input=Feed.Target(target.Text);
-            using(var save=new SaveFileDialog{Filter="回复明细 (*.csv)|*.csv",FileName="贴吧公开回复_"+DateTime.Now.ToString("yyyyMMdd_HHmmss")+".csv",OverwritePrompt=false}){
-                if(save.ShowDialog(this)!=DialogResult.OK)return;
-                string path=save.FileName, grouped=Path.Combine(Path.GetDirectoryName(path),Path.GetFileNameWithoutExtension(path)+"_发言涉及的吧.csv");
-                if(File.Exists(path)||File.Exists(grouped))throw new IOException("同名文件已存在，请选择新文件名。");
-                active=new CancellationTokenSource();Busy(true);SetStatus("正在识别账号…");
-                string id=await Feed.Resolve(input,active.Token);int current=1;
-                using(var file=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.Read))
-                using(var writer=new StreamWriter(file,new UTF8Encoding(true))) {
-                    var summary=new ForumSummary(grouped,grades.Checked);
-                    var saveWatch=Stopwatch.StartNew();
-                    var uiWatch=Stopwatch.StartNew();
-                    int pagesSinceSave=0;
-                    bool uiDirty=false;
-                    Task pendingSave=Task.FromResult(0);
-                    data.Clear();fileLabel=Path.GetFileNameWithoutExtension(path);ResetFilters();UpdateData();Switch(false);
-                    Exception caught=null;
-                    try{
-                        int count=await Feed.Export(id,writer,Feed.Page,(p,n)=>{current=p;SetStatus("正在读取第 "+p+" 页，已保存 "+n+" 条回复。");},active.Token,600,
-                            p=>MessageBox.Show(this,"连续 20 页为空，服务仍提示还有后续数据。继续读取吗？","第 "+p+" 页",MessageBoxButtons.YesNo)==DialogResult.Yes,grades.Checked,
-                            rows=>{
-                                foreach(var r in rows){if(!grades.Checked){r[8]="";r[9]="";r[10]="";}data.Add(r);}
-                                summary.Add(rows,false);
+
+    async Task Collect()
+    {
+        if (active != null) return;
+        try {
+            var input = Feed.Target(target.Text);
+            using (var save = new SaveFileDialog { Filter = "回复明细 (*.csv)|*.csv", FileName = "贴吧公开回复_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".csv", OverwritePrompt = false }) {
+                if (save.ShowDialog(this) != DialogResult.OK) return;
+                string path = save.FileName;
+                string grouped = Path.Combine(Path.GetDirectoryName(path), Path.GetFileNameWithoutExtension(path) + "_发言涉及的吧.csv");
+                if (File.Exists(path) || File.Exists(grouped)) throw new IOException("同名文件已存在，请选择新文件名。");
+                active = new CancellationTokenSource();
+                Busy(true);
+                SetStatus("正在识别账号…", UiTheme.Brand);
+                string id = await Feed.Resolve(input, active.Token);
+                int current = 1;
+                using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+                using (var writer = new StreamWriter(file, new UTF8Encoding(true))) {
+                    var summary = new ForumSummary(grouped, grades.Checked);
+                    var saveWatch = Stopwatch.StartNew();
+                    var uiWatch = Stopwatch.StartNew();
+                    int pagesSinceSave = 0;
+                    bool uiDirty = false;
+                    Task pendingSave = Task.FromResult(0);
+                    data.Clear();
+                    fileLabel = Path.GetFileNameWithoutExtension(path);
+                    ResetFilters();
+                    UpdateData();
+                    Switch(false);
+                    Exception caught = null;
+                    try {
+                        int count = await Feed.Export(id, writer, Feed.Page,
+                            (p, n) => { current = p; SetStatus("正在读取第 " + p + " 页，已保存 " + n + " 条回复。", UiTheme.Brand); },
+                            active.Token, 600,
+                            p => MessageBox.Show(this, "连续 20 页为空，服务仍提示还有后续数据。继续读取吗？", "第 " + p + " 页", MessageBoxButtons.YesNo) == DialogResult.Yes,
+                            grades.Checked,
+                            rows => {
+                                foreach (var r in rows) { if (!grades.Checked) { r[8] = ""; r[9] = ""; r[10] = ""; } data.Add(r); }
+                                summary.Add(rows, false);
                                 pagesSinceSave++;
-                                if(data.Count<=500 || uiWatch.ElapsedMilliseconds>=400){UpdateData();uiWatch.Restart();uiDirty=false;} else uiDirty=true;
-                                if((pagesSinceSave>=10 || saveWatch.ElapsedMilliseconds>=5000) && pendingSave.IsCompleted){
-                                    pagesSinceSave=0;saveWatch.Restart();
-                                    pendingSave=Task.Run(()=>summary.Save());
+                                if (data.Count <= 500 || uiWatch.ElapsedMilliseconds >= 400) { UpdateData(); uiWatch.Restart(); uiDirty = false; } else uiDirty = true;
+                                if ((pagesSinceSave >= 10 || saveWatch.ElapsedMilliseconds >= 5000) && pendingSave.IsCompleted) {
+                                    pagesSinceSave = 0; saveWatch.Restart();
+                                    pendingSave = Task.Run(() => summary.Save());
                                 }
                             },
-                            grades.Checked?new PublicGrades((n,f)=>SetStatus("第 "+current+" 页，已核验 "+n+" 条，补到等级 "+f+" 条。"),3):null);
-                        SetStatus("采集完成，已保存 "+count+" 条回复。可在右侧导出 Excel。");
-                    }catch(Exception ex){caught=ex;}
-                    try{await pendingSave;}catch{}
-                    await Task.Run(()=>summary.Save());
-                    if(uiDirty)UpdateData();
-                    if(caught!=null)System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(caught).Throw();
+                            grades.Checked ? new PublicGrades((n, f) => SetStatus("第 " + current + " 页 · 已核验 " + n + " 条，补到等级 " + f + " 条。", UiTheme.Brand), 3) : null);
+                        SetStatus("采集完成，共保存 " + count + " 条回复。可点击「导出 Excel」生成工作簿。", UiTheme.Emerald);
+                    } catch (Exception ex) { caught = ex; }
+                    try { await pendingSave; } catch {}
+                    await Task.Run(() => summary.Save());
+                    if (uiDirty) UpdateData();
+                    if (caught != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(caught).Throw();
                 }
             }
-        }catch(OperationCanceledException){SetStatus(active!=null && active.IsCancellationRequested?"采集已停止，已保存的数据可继续查看和导出。":"请求超时，已保存的数据可继续查看和导出。");}
-        catch(Exception ex){SetStatus("采集未完成。"+ex.Message);}
-        finally{EndTask();}
+        } catch (OperationCanceledException) {
+            SetStatus(active != null && active.IsCancellationRequested
+                ? "采集已停止，已保存的数据可继续查看和导出。"
+                : "请求超时，已保存的数据可继续查看和导出。", UiTheme.Amber);
+        } catch (Exception ex) {
+            SetStatus("采集未完成。" + ex.Message, UiTheme.Rose);
+        } finally {
+            EndTask();
+        }
     }
-    async Task Recheck(){
-        if(active!=null)return;
-        try{
-            using(var src=new OpenFileDialog{Filter="回复明细 (*.csv)|*.csv",Title="选择原始回复明细 CSV"})
-            using(var dst=new SaveFileDialog{Filter="统计表 (*.csv)|*.csv",OverwritePrompt=false}){
-                if(src.ShowDialog(this)!=DialogResult.OK)return;
-                var source=src.FileName;
-                const string suffix="_发言涉及的吧.csv";
-                if(source.EndsWith(suffix)){string sibling=source.Substring(0,source.Length-suffix.Length)+".csv";if(File.Exists(sibling))source=sibling;}
-                dst.InitialDirectory=Path.GetDirectoryName(source);dst.FileName=Path.GetFileNameWithoutExtension(source)+"_按吧统计_"+DateTime.Now.ToString("HHmmss")+".csv";
-                if(dst.ShowDialog(this)!=DialogResult.OK)return;
-                if(File.Exists(dst.FileName))throw new IOException("同名文件已存在，请选择新文件名。");
-                active=new CancellationTokenSource();Busy(true);SetStatus("正在读取已有明细…");
-                var checker=new PublicGrades((n,f)=>SetStatus("已核验 "+n+" 条原帖，补到等级 "+f+" 条。"),3);
-                int count=await ForumSummary.Rebuild(source,dst.FileName,checker,active.Token);
+
+    async Task Recheck()
+    {
+        if (active != null) return;
+        try {
+            using (var src = new OpenFileDialog { Filter = "回复明细 (*.csv)|*.csv", Title = "选择原始回复明细 CSV" })
+            using (var dst = new SaveFileDialog { Filter = "统计表 (*.csv)|*.csv", OverwritePrompt = false }) {
+                if (src.ShowDialog(this) != DialogResult.OK) return;
+                var source = src.FileName;
+                const string suffix = "_发言涉及的吧.csv";
+                if (source.EndsWith(suffix)) {
+                    string sibling = source.Substring(0, source.Length - suffix.Length) + ".csv";
+                    if (File.Exists(sibling)) source = sibling;
+                }
+                dst.InitialDirectory = Path.GetDirectoryName(source);
+                dst.FileName = Path.GetFileNameWithoutExtension(source) + "_按吧统计_" + DateTime.Now.ToString("HHmmss") + ".csv";
+                if (dst.ShowDialog(this) != DialogResult.OK) return;
+                if (File.Exists(dst.FileName)) throw new IOException("同名文件已存在，请选择新文件名。");
+                active = new CancellationTokenSource();
+                Busy(true);
+                SetStatus("正在读取已有明细…", UiTheme.Brand);
+                var checker = new PublicGrades((n, f) => SetStatus("已核验 " + n + " 条原帖，补到等级 " + f + " 条。", UiTheme.Brand), 3);
+                int count = await ForumSummary.Rebuild(source, dst.FileName, checker, active.Token);
                 LoadLocal(dst.FileName);
-                SetStatus((active.IsCancellationRequested?"已停止核验，":"已完成，")+"已整理 "+count+" 条回复。统计表已保存。");
+                SetStatus((active.IsCancellationRequested ? "已停止核验，" : "已完成，") + "已整理 " + count + " 条回复。统计表已保存。",
+                    active.IsCancellationRequested ? UiTheme.Amber : UiTheme.Emerald);
             }
-        }catch(Exception ex){SetStatus("整理未完成。"+ex.Message);}
-        finally{EndTask();}
+        } catch (Exception ex) {
+            SetStatus("整理未完成。" + ex.Message, UiTheme.Rose);
+        } finally {
+            EndTask();
+        }
     }
-    void EndTask(){
-        if(active!=null)active.Dispose();
-        active=null;Busy(false);
-        if(closeAfterCancel){closeAfterCancel=false;if(!IsDisposed)BeginInvoke((Action)Close);}
+
+    void EndTask()
+    {
+        if (active != null) active.Dispose();
+        active = null;
+        Busy(false);
+        if (closeAfterCancel) { closeAfterCancel = false; if (!IsDisposed) BeginInvoke((Action)Close); }
     }
-    [STAThread] public static void Main(string[] args){
-        System.Net.ServicePointManager.SecurityProtocol|=System.Net.SecurityProtocolType.Tls12;
-        System.Net.ServicePointManager.DefaultConnectionLimit=16;
-        Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
-        var window=new DeskWindow();if(args.Length==1 && File.Exists(args[0])){try{window.LoadLocal(args[0]);}catch(Exception ex){window.status.Text=ex.Message;}}
+
+    [STAThread]
+    public static void Main(string[] args)
+    {
+        System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
+        System.Net.ServicePointManager.DefaultConnectionLimit = 16;
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        var window = new DeskWindow();
+        if (args.Length == 1 && File.Exists(args[0])) {
+            try { window.LoadLocal(args[0]); } catch (Exception ex) { window.SetStatus(ex.Message, UiTheme.Rose); }
+        }
         Application.Run(window);
     }
 }
