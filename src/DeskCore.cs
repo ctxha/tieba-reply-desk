@@ -19,10 +19,13 @@ using Map = System.Collections.Generic.Dictionary<string, object>;
 internal static class Feed
 {
     private const string Site = "https://tieba.baidu.com";
+    private const string AppSite = "https://tiebac.baidu.com";
     private static readonly HttpClient Http = new HttpClient(new HttpClientHandler {
         UseCookies = false, AllowAutoRedirect = false,
         AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
     }) { Timeout = TimeSpan.FromSeconds(25) };
+    private static readonly object UidLock = new object();
+    private static readonly Dictionary<string, ulong> UidCache = new Dictionary<string, ulong>(StringComparer.Ordinal);
 
     internal static string Field(Map data, string name)
     {
@@ -69,28 +72,161 @@ internal static class Feed
         return new[] {key, value};
     }
     private static string Portrait(string value) { return value.Split('?')[0]; }
+    private static async Task<byte[]> PostProto(string path, int cmd, byte[] payload, CancellationToken token)
+    {
+        var prefix = Encoding.ASCII.GetBytes("---*endfield-\r\nContent-Disposition: form-data; name=\"data\"; filename=\"file\"\r\n\r\n");
+        var suffix = Encoding.ASCII.GetBytes("\r\n---*endfield---\r\n");
+        var bodyBytes = prefix.Concat(payload).Concat(suffix).ToArray();
+        using (var msg = new HttpRequestMessage(HttpMethod.Post, AppSite + path + "?cmd=" + cmd)) {
+            msg.Content = new ByteArrayContent(bodyBytes);
+            msg.Content.Headers.TryAddWithoutValidation("Content-Type", "multipart/form-data; boundary=-*endfield-");
+            msg.Headers.Add("x_bd_data_type", "protobuf");
+            using (var res = await Http.SendAsync(msg, token)) {
+                int status = (int)res.StatusCode;
+                if (status == 429 || status == 403 || status == 401)
+                    throw new IOException("贴吧限制了访问（HTTP " + status + "），请稍后再试。");
+                res.EnsureSuccessStatusCode();
+                byte[] raw = await res.Content.ReadAsByteArrayAsync();
+                if (raw.Length == 0) throw new IOException("贴吧未返回数据，请稍后再试。");
+                if (raw[0] == '<' || (res.Content.Headers.ContentType != null && res.Content.Headers.ContentType.MediaType == "text/html"))
+                    throw new IOException("贴吧返回了验证页面或其他非数据页面。");
+                return raw;
+            }
+        }
+    }
+    private static async Task<ulong> ResolveUid(string portrait, CancellationToken token)
+    {
+        lock (UidLock) {
+            ulong cached;
+            if (UidCache.TryGetValue(portrait, out cached) && cached > 0) return cached;
+        }
+        byte[] raw = await PostProto("/c/u/user/profile", 303012, ProtoFields.ProfileRequest(portrait), token);
+        var root = new ProtoFields(raw);
+        var error = root.Child(1);
+        if (error.Number(1) != 0)
+            throw new IOException("贴吧返回错误 " + error.Number(1) + " " + error.Text(2));
+        var user = root.Child(2).Child(1);
+        ulong priv = user.Child(45).Number(4);
+        if (priv != 0 && priv != 1)
+            throw new IOException("该账号的发言列表未公开。");
+        ulong uid = user.Number(2);
+        if (uid == 0)
+            throw new IOException("未能识别账号编号，请确认个人主页链接或用户名是否正确。");
+        lock (UidLock) { UidCache[portrait] = uid; }
+        return uid;
+    }
     internal static async Task<string> Resolve(string[] target, CancellationToken token)
     {
         if (target[0] == "id" && target[1].StartsWith("tb.", StringComparison.Ordinal)) return Portrait(target[1]);
-        var result = await Read(Site + "/home/get/panel?" + target[0] + "=" + Uri.EscapeDataString(target[1]), token);
-        string id = Field(Child(result, "data"), "portrait");
-        if (Field(result, "no") != "0" || String.IsNullOrWhiteSpace(id))
-            throw new IOException("未能识别账号，请复制网页版个人主页中带 id 的链接。");
-        return Portrait(id);
+        try {
+            var result = await Read(Site + "/home/get/panel?" + target[0] + "=" + Uri.EscapeDataString(target[1]), token);
+            string id = Field(Child(result, "data"), "portrait");
+            if (Field(result, "no") == "0" && !String.IsNullOrWhiteSpace(id)) return Portrait(id);
+        } catch (OperationCanceledException) { throw; }
+        catch (IOException) {}
+        catch (HttpRequestException) {}
+        if (target[0] == "un") {
+            var uj = await Read(Site + "/i/sys/user_json?un=" + Uri.EscapeDataString(target[1]) + "&ie=utf-8", token);
+            var creator = Child(uj, "creator");
+            string p = Portrait(Field(creator, "portrait"));
+            if (String.IsNullOrWhiteSpace(p)) p = Portrait(Field(creator, "itieba_portrait"));
+            ulong uid;
+            if (!String.IsNullOrWhiteSpace(p)) {
+                if (UInt64.TryParse(Field(uj, "id"), NumberStyles.None, CultureInfo.InvariantCulture, out uid) && uid > 0) {
+                    lock (UidLock) { UidCache[p] = uid; }
+                }
+                return p;
+            }
+        }
+        throw new IOException("未能识别账号，请复制网页版个人主页中带 id 的链接。");
     }
-    internal static Task<Map> Page(string id, int page, CancellationToken token)
+    internal static async Task<Map> Page(string id, int page, CancellationToken token)
     {
-        // Query format used by the desktop public profile feed (aiotieba get_user_posts_pc).
-        var args = new SortedDictionary<string, string>(StringComparer.Ordinal) {
-            {"pn",page.ToString(CultureInfo.InvariantCulture)}, {"rn","20"}, {"portrait",id},
-            {"type","2"}, {"subapp_type","pc"}, {"_client_type","20"}
+        // Client protobuf userpost feed (cmd=303002), matching aiotieba get_user_posts.
+        ulong uid = await ResolveUid(id, token);
+        byte[] raw = await PostProto("/c/u/feed/userpost", 303002, ProtoFields.UserPostRequest(uid, page, 20), token);
+        var root = new ProtoFields(raw);
+        var error = root.Child(1);
+        ulong errNo = error.Number(1);
+        if (errNo != 0) {
+            string errMsg = error.Text(2);
+            if (new[] { "隐藏", "隐私", "未公开", "无权限" }.Any(s => errMsg.Contains(s)))
+                throw new IOException("该账号的发言列表未公开。");
+            return new Map {
+                { "error_code", errNo.ToString(CultureInfo.InvariantCulture) },
+                { "error_msg", errMsg }
+            };
+        }
+        var dataNode = root.Child(2);
+        var list = new List<object>();
+        foreach (var item in dataNode.Children(1)) {
+            ulong tid = item.Number(2);
+            ulong topPid = item.Number(3);
+            string fname = item.Text(6);
+            string title = item.Text(7);
+            if (title.StartsWith("回复：", StringComparison.Ordinal)) title = title.Substring(3);
+            string nameShow = item.Text(35);
+            if (String.IsNullOrWhiteSpace(nameShow)) nameShow = item.Text(10);
+            string portrait = Portrait(item.Text(19));
+            if (String.IsNullOrWhiteSpace(portrait) && item.Number(18) == uid) portrait = id;
+            foreach (var sub in item.Children(8)) {
+                ulong pid = sub.Number(4);
+                if (pid == 0) continue;
+                ulong subTime = sub.Number(2);
+                if (subTime == 0) subTime = item.Number(5);
+                bool nested = sub.Number(3) == 1;
+                var parts = new List<object>();
+                foreach (var ab in sub.Children(1)) {
+                    ulong abType = ab.Number(1);
+                    string abText = ab.Text(2);
+                    string abLink = ab.Text(3);
+                    string abSrc = ab.Text(4);
+                    string abUn = ab.Text(5);
+                    if (!String.IsNullOrEmpty(abSrc)) {
+                        parts.Add(new Map { { "type", "3" }, { "origin_src", abSrc } });
+                    } else if (abType == 1) {
+                        parts.Add(new Map { { "type", "1" }, { "text", abText }, { "link", abLink } });
+                    } else if (abType == 2 || abType == 11) {
+                        parts.Add(new Map { { "type", "2" }, { "c", abText } });
+                    } else if (abType == 5) {
+                        parts.Add(new Map { { "type", "5" }, { "link", !String.IsNullOrEmpty(abLink) ? abLink : abText } });
+                    } else if (abType == 10) {
+                        parts.Add(new Map { { "type", "10" } });
+                    } else {
+                        parts.Add(new Map { { "type", abType.ToString(CultureInfo.InvariantCulture) }, { "text", !String.IsNullOrEmpty(abText) ? abText : abUn } });
+                    }
+                }
+                ulong quoteId = (nested && topPid > 0 && topPid != pid) ? topPid : 0;
+                list.Add(new Map {
+                    { "type", nested ? "3" : "2" },
+                    { "private", "0" },
+                    { "thread_info", new Map {
+                        { "tid", tid.ToString(CultureInfo.InvariantCulture) },
+                        { "fname", fname },
+                        { "title", title },
+                        { "is_deleted", "0" }
+                    } },
+                    { "post_info", new Map {
+                        { "id", pid.ToString(CultureInfo.InvariantCulture) },
+                        { "time", subTime.ToString(CultureInfo.InvariantCulture) },
+                        { "quote_id", quoteId.ToString(CultureInfo.InvariantCulture) },
+                        { "content", parts },
+                        { "author", new Map {
+                            { "portrait", portrait },
+                            { "name_show", nameShow },
+                            { "level_id", "0" }
+                        } }
+                    } }
+                });
+            }
+        }
+        return new Map {
+            { "error_code", "0" },
+            { "data", new Map {
+                { "has_more", list.Count > 0 ? "1" : "0" },
+                { "list", list }
+            } }
         };
-        var canonical = String.Concat(args.Select(p => p.Key + "=" + p.Value));
-        using (var hash = MD5.Create())
-            args["sign"] = BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(
-                canonical + "36770b1f34c9bbf2e7d1a99d2b82fa9e"))).Replace("-", "").ToLowerInvariant();
-        return Read(Site + "/c/u/feed/myThread?" + String.Join("&",args.Select(p =>
-            p.Key + "=" + Uri.EscapeDataString(p.Value))), token);
     }
     private static string Body(Map post)
     {
@@ -273,6 +409,16 @@ internal sealed class ProtoFields
     public static byte[] FloorRequest(ulong tid,ulong pid,bool nested) {
         var common=Int(1,2).Concat(Block(2,Encoding.ASCII.GetBytes("22.15.1.0"))).ToArray();
         return Block(1,Int(1,tid).Concat(Int(nested?3:2,pid)).Concat(Int(4,1)).Concat(Block(9,common)).ToArray());
+    }
+    public static byte[] ProfileRequest(string portrait) {
+        var common=Int(1,2).Concat(Block(2,Encoding.ASCII.GetBytes("22.15.1.0"))).ToArray();
+        return Block(1,Int(2,1).Concat(Block(9,common)).Concat(Int(15,1))
+            .Concat(Block(16,Encoding.UTF8.GetBytes(portrait))).ToArray());
+    }
+    public static byte[] UserPostRequest(ulong uid,int page,int count) {
+        var common=Int(1,2).Concat(Block(2,Encoding.ASCII.GetBytes("8"))).ToArray();
+        return Block(1,Int(1,uid).Concat(Int(2,(ulong)count)).Concat(Int(4,0)).Concat(Int(5,1))
+            .Concat(Int(26,(ulong)page)).Concat(Block(27,common)).ToArray());
     }
 }
 
