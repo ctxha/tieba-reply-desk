@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimalist geometric NeonCat silhouette centered in safe zone -->
+    <path
+        android:fillColor="#F8FFFFFF"
+        android:pathData="M34,49 L36,31 L48,40 L60,40 L72,31 L74,49 L77,63 L67,74 L54,77 L41,74 L31,63 Z" />
+    <!-- Left eye -->
+    <path
+        android:fillColor="#FF4F46E5"
+        android:pathData="M45,56 m-3.6,0 a3.6,3.6 0 1,0 7.2,0 a3.6,3.6 0 1,0 -7.2,0" />
+    <!-- Right eye -->
+    <path
+        android:fillColor="#FF4F46E5"
+        android:pathData="M63,56 m-3.6,0 a3.6,3.6 0 1,0 7.2,0 a3.6,3.6 0 1,0 -7.2,0" />
+    <!-- Cyan nose accent -->
+    <path
+        android:fillColor="#FF06B6D4"
+        android:pathData="M54,63.5 m-2.6,0 a2.6,1.8 0 1,0 5.2,0 a2.6,1.8 0 1,0 -5.2,0" />
+</vector>

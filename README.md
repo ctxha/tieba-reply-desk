@@ -1,30 +1,32 @@
-# 贴吧回复工作台（氖猫优化版）
+# 贴吧回复工作台 Android 版（氖猫优化版）
 
-Windows 桌面工具，可按吧整理公开回复，查阅楼层回复和楼中楼，并导出 Excel。
+Android 原生客户端（Kotlin + Jetpack Compose + Material 3），可在手机上按吧浏览贴吧公开回复、核验作者吧等级，并导出与桌面端完全一致的 CSV 与 Excel 工作簿（`.xlsx`）。
 
-> 本分支（`neoncat`）为 **氖猫优化版**；原版 `v1.0.0` 完整保留在 `main` 分支与 [v1.0.0 Release](https://github.com/ctxha/tieba-reply-desk/releases/tag/v1.0.0) 中。
+> 本分支（`android`）包含 Android 客户端源码与自动构建脚本；Windows 原版与 Windows 氖猫优化版分别完整保留在 `main` 和 `neoncat` 分支中。
 
-## 氖猫优化版改进
+## 手机版特性
 
-- **全新现代高分屏 UI**：零第三方依赖纯 GDI+ 自绘圆角卡片、分段切换器、聚焦输入框、等级胶囊徽章、氖猫矢量图标与 Windows 11 标题栏融合，完整适配 100%～200% 高分屏 DPI 缩放；详情弹窗新增原帖标题与一键复制正文。
-- **升级客户端 Protobuf 采集协议**：由已失效的网页 `myThread` 升级为贴吧客户端 `UserPost`（`cmd=303002`，单页 50 条）与 `Profile`（`cmd=303012`）协议，免登录免 Cookie，稳定性与可翻页深度显著提升。
-- **同吧等级复用 + 跨吧限流并发核验**：同一账号在同一贴吧核验出有效等级后直接复用（并在「等级说明」明确区分直接核验与同吧复用），不同贴吧间支持最多 3 路平滑并发，优先探测楼层回复，显著提速并大幅减少请求量。
-- **翻页节流与网络容错**：翻页间隔优化为动态 600ms，补全标准请求头，并对偶发超时、429 与 5xx 自动退避重试。
-- **消除高频全量写盘与 Bug 修复**：汇总 CSV 改为后台定期落盘 + 结束保底落盘；修复 CSV 公式防护字符（`@ + - =`）回读未还原、离线补查复选框联动、日期区域格式、TLS 1.3 兼容、空吧名筛选与关闭窗口自动收尾等问题。
+- **原生 Material 3 现代界面**：延续氖猫优化版视觉语言（靛蓝→青色渐变氖猫图标、圆角数据卡片、分段切换器、`Lv.x` 胶囊徽章、详情底部抽屉支持自由选字与一键复制）。
+- **贴吧客户端 Protobuf 协议**：内置纯 Kotlin 轻量 Protobuf 编解码，直接调用 `Profile`（`cmd=303012`）、`UserPost`（`cmd=303002`，单页 50 条）与 `PbFloor`（`cmd=302002`），**免登录、免 Cookie**。
+- **同吧复用 + 3 路限流并发核验**：同吧核验到等级后自动复用并标注来源，优先探测楼层回复，显著减少请求数并降低触发风控概率。
+- **完整导入导出与系统分享**：仅需网络权限（通过系统 SAF 文件选择器读写），支持导出带样式/公式/超链接的 `.xlsx` 工作簿、导入桌面端或手机端导出的 CSV 离线浏览与补查等级，并可一键分享给微信/QQ/WPS。
 
-## 下载与使用
+## 安装与使用
 
-从 [Releases 页面](https://github.com/ctxha/tieba-reply-desk/releases) 下载 `TiebaReplyDesk-NeonCat-Windows.zip`（氖猫优化版）或 `TiebaReplyDesk-Windows.zip`（原版 `v1.0.0`），解压后双击其中的程序。建议使用安装了 .NET Framework 4.8 或更高版本的 Windows。
-
-1. 输入贴吧网页版个人主页链接或百度用户名，点击「开始采集」，选择 CSV 保存位置。
-2. 在「按吧汇总」中双击吧名即可查看发言。启用「核验作者吧等级」后，程序会从公开原帖核对回复作者及等级。等级反映核验时公开展示的值。
-3. 点击「导出 Excel」生成含汇总、明细和原帖链接的工作簿。也可以通过「打开 CSV」在本机浏览已有结果。
-
-程序按页保存。访问限制、中途停止或已删除的回复都会影响可取得的记录范围。采集会向百度贴吧请求相应的账号与帖子；CSV 和 Excel 保存在用户选择的本地路径。
+1. 从 [Releases 页面](https://github.com/ctxha/tieba-reply-desk/releases) 下载 `TiebaReplyDesk-NeonCat-Android.apk`（支持 Android 8.0 及以上）。
+2. 在手机上安装并打开，输入贴吧网页版个人主页链接、`tb.` 开头的 `portrait` 或百度用户名，点击「开始采集」。
+3. 点击「按吧汇总」中的任意贴吧即可查看该吧全部发言；点击单条回复可查看全文、复制正文或跳转原帖；点击右上角图标可打开 CSV、离线补查等级、导出或分享 Excel/CSV。
 
 ## 从源码构建
 
-在 Windows PowerShell 中运行仓库根目录的 `./build.ps1`。构建使用 .NET Framework 自带的 C# 编译器，生成 `dist/TiebaReplyDesk.exe`。工作簿模板位于 `assets/desk-template.xlsx`，包含工作表样式、表头及占位符。
+项目位于仓库的 `android/` 目录，要求 JDK 17、Gradle 8.7 与 Android SDK（API 35）：
+
+```bash
+cd android
+gradle testDebugUnitTest assembleRelease
+```
+
+生成的 APK 位于 `android/app/build/outputs/apk/release/app-release.apk`。
 
 公开回复接口的数据格式参考了 [aiotieba](https://github.com/lumina37/aiotieba)。项目采用 [MIT 许可证](LICENSE)。
 

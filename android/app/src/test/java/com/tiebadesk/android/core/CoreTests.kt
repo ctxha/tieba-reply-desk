@@ -1,0 +1,88 @@
+package com.tiebadesk.android.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.zip.ZipInputStream
+
+class CoreTests {
+    @Test
+    fun protoFieldsEncodesAndDecodesRequests() {
+        val req = ProtoFields.userPostRequest(6342494698L, 2, 50)
+        val parsed = ProtoFields(req).child(1)
+        assertEquals(6342494698L, parsed.number(1))
+        assertEquals(50L, parsed.number(2))
+        assertEquals(1L, parsed.number(5))
+        assertEquals(2L, parsed.number(26))
+        assertEquals("8", parsed.child(27).text(2))
+
+        val prof = ProtoFields(ProtoFields.profileRequest("tb.1.abc")).child(1)
+        assertEquals("tb.1.abc", prof.text(16))
+
+        val floor = ProtoFields(ProtoFields.floorRequest(12345L, 67890L, true)).child(1)
+        assertEquals(12345L, floor.number(1))
+        assertEquals(67890L, floor.number(3))
+    }
+
+    @Test
+    fun parseTargetHandlesUrlsPortraitsAndUsernames() {
+        assertEquals("id" to "tb.1.abc", TiebaClient.parseTarget("https://tieba.baidu.com/home/main?id=tb.1.abc"))
+        assertEquals("id" to "tb.1.abc", TiebaClient.parseTarget("tb.1.abc"))
+        assertEquals("un" to "贴吧小管家", TiebaClient.parseTarget("贴吧小管家"))
+    }
+
+    @Test
+    fun csvRoundTripPreservesFormulaProtectedFieldsAndMultiline() {
+        val records = listOf(
+            ReplyRecord("101", "楼中楼", "2026-12-05 10:00:00", "@用户A", " +测试吧 ", "标题", "@张三\n+1 \"引号\"", "https://tieba.baidu.com/p/12345?pid=101#101", "9", "测试", "2026-12-05 11:00:00"),
+            ReplyRecord("102", "楼层回复", "2026-12-05 10:01:00", "'普通用户", "", "标题2", "=1+1", "https://tieba.baidu.com/p/12345?pid=102#102", "", "缺失", "2026-12-05 11:00:00")
+        )
+        val out = ByteArrayOutputStream()
+        Reports.writeDetailCsv(records, out, includeLevel = true)
+        val rawCsv = String(out.toByteArray(), Charsets.UTF_8)
+        assertTrue(rawCsv.contains("'@用户A"))
+        assertTrue(rawCsv.contains("'=1+1"))
+
+        val readBack = Reports.readCsv(ByteArrayInputStream(out.toByteArray()))
+        assertEquals(2, readBack.size)
+        assertEquals("@用户A", readBack[0].author)
+        assertEquals("@张三\n+1 \"引号\"", readBack[0].content)
+        assertEquals("'普通用户", readBack[1].author)
+        assertEquals("=1+1", readBack[1].content)
+        assertEquals(2, Reports.groups(readBack).size)
+    }
+
+    @Test
+    fun publicLinkWhitelistBlocksUnsafeUrls() {
+        assertTrue(Reports.isPublicTiebaLink("https://tieba.baidu.com/p/9982228354?pid=123#123"))
+        assertFalse(Reports.isPublicTiebaLink("http://tieba.baidu.com/p/9982228354"))
+        assertFalse(Reports.isPublicTiebaLink("https://evil.example/p/9982228354"))
+        assertFalse(Reports.isPublicTiebaLink("javascript:alert(1)"))
+    }
+
+    @Test
+    fun workbookReportProducesValidXlsxZip() {
+        val template = File("src/main/assets/desk-template.xlsx")
+        assertTrue("Template must exist", template.exists())
+        val records = listOf(
+            ReplyRecord("101", "楼层回复", "2026-12-05 10:00:00", "作者1", "图拉丁", "标题1", "测试正文", "https://tieba.baidu.com/p/9982228354?pid=101#101", "11", "公开原帖作者等级", "2026-12-05 11:00:00")
+        )
+        val out = ByteArrayOutputStream()
+        template.inputStream().use { WorkbookReport.save(it, records, out) }
+        val names = HashSet<String>()
+        ZipInputStream(ByteArrayInputStream(out.toByteArray())).use { zis ->
+            while (true) {
+                val e = zis.nextEntry ?: break
+                names.add(e.name)
+                zis.closeEntry()
+            }
+        }
+        assertTrue(names.contains("xl/worksheets/sheet1.xml"))
+        assertTrue(names.contains("xl/worksheets/sheet2.xml"))
+        assertTrue(names.contains("xl/worksheets/_rels/sheet2.xml.rels"))
+    }
+}

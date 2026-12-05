@@ -1,0 +1,3 @@
+-keepattributes Signature,InnerClasses,EnclosingMethod
+-dontwarn org.w3c.dom.**
+-dontwarn javax.xml.**
