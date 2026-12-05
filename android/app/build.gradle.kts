@@ -12,8 +12,8 @@ android {
         applicationId = "com.tiebadesk.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.1.1-neoncat"
+        versionCode = 4
+        versionName = "1.1.2-neoncat"
     }
 
     buildTypes {
@@ -67,4 +67,5 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    testImplementation("org.json:json:20240303")
 }

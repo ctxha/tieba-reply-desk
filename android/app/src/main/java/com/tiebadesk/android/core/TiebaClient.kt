@@ -176,9 +176,9 @@ object TiebaClient {
 
     internal suspend fun postProto(path: String, cmd: Int, payload: ByteArray, timeoutMs: Int = 18000): ByteArray =
         withContext(Dispatchers.IO) {
-            val prefix = "---$BOUNDARY\r\nContent-Disposition: form-data; name=\"data\"; filename=\"file\"\r\n\r\n"
+            val prefix = "--$BOUNDARY\r\nContent-Disposition: form-data; name=\"data\"; filename=\"file\"\r\n\r\n"
                 .toByteArray(Charsets.US_ASCII)
-            val suffix = "\r\n---$BOUNDARY--\r\n".toByteArray(Charsets.US_ASCII)
+            val suffix = "\r\n--$BOUNDARY--\r\n".toByteArray(Charsets.US_ASCII)
             val body = ByteArray(prefix.size + payload.size + suffix.size)
             System.arraycopy(prefix, 0, body, 0, prefix.size)
             System.arraycopy(payload, 0, body, prefix.size, payload.size)

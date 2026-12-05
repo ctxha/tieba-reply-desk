@@ -1,5 +1,6 @@
 package com.tiebadesk.android.core
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -84,5 +85,20 @@ class CoreTests {
         assertTrue(names.contains("xl/worksheets/sheet1.xml"))
         assertTrue(names.contains("xl/worksheets/sheet2.xml"))
         assertTrue(names.contains("xl/worksheets/_rels/sheet2.xml.rels"))
+    }
+
+    @Test
+    fun liveResolveAndFetchWorksWhenEnabled() {
+        if (System.getenv("TIEBA_LIVE_TEST") != "1") return
+        runBlocking {
+            val acc = TiebaClient.resolveAccount("贴吧小管家")
+            assertTrue("uid must be > 0", acc.uid > 0L)
+            assertTrue("portrait must start with tb.", acc.portrait.startsWith("tb."))
+            val page1 = TiebaClient.fetchUserPostPage(acc, 1, 20)
+            assertTrue("page1 must have replies", page1.rows.isNotEmpty())
+            val graded = PublicGrades(3).fill(page1.rows.take(5), acc.portrait)
+            println("LIVE ANDROID CORE OK: uid=${acc.uid}, rows=${page1.rows.size}, graded=${graded.count { it.hasGrade }}/${graded.size}")
+            assertTrue("at least one grade verified", graded.any { it.hasGrade })
+        }
     }
 }
