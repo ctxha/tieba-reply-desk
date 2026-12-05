@@ -444,6 +444,7 @@ internal sealed class BadgeLabel : Label
 internal sealed class DeskWindow : Form
 {
     const string MissingForumLabel = "（吧名缺失）";
+    const string RepoUrl = "https://github.com/ctxha/tieba-reply-desk";
     readonly TextBox target = new TextBox();
     readonly TextBox search = new TextBox();
     readonly ComboBox forum = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat };
@@ -451,6 +452,7 @@ internal sealed class DeskWindow : Form
     readonly CheckBox onlyMissing = new CheckBox { Text = "仅缺等级", AutoSize = true, Anchor = AnchorStyles.Left, Cursor = Cursors.Hand };
     readonly PillButton start = new PillButton("开始采集", PillStyle.Primary, 36);
     readonly PillButton stop = new PillButton("停止", PillStyle.Danger, 36);
+    readonly PillButton noticeBtn = new PillButton("开源公告", PillStyle.Secondary, 34);
     readonly PillButton import = new PillButton("打开 CSV", PillStyle.Secondary, 34);
     readonly PillButton enrich = new PillButton("从明细补查等级", PillStyle.Secondary, 34);
     readonly PillButton excel = new PillButton("导出 Excel", PillStyle.Success, 36);
@@ -611,16 +613,19 @@ internal sealed class DeskWindow : Form
         titleLine.Controls.Add(nameLabel);
         titleLine.Controls.Add(neonBadge);
 
-        var subLabel = LabelFor("同吧等级极速复用 · 公开原帖核验 · Excel 工作簿导出", 8.5f, false, UiTheme.Muted);
+        var subLabel = LabelFor("免费开源 · 同吧等级极速复用 · 公开原帖核验 · Excel 工作簿导出", 8.5f, false, UiTheme.Muted);
         titleStack.Controls.Add(titleLine, 0, 0);
         titleStack.Controls.Add(subLabel, 0, 1);
         brandRow.Controls.Add(titleStack);
 
         var topActions = Flow();
         topActions.Anchor = AnchorStyles.Right;
+        noticeBtn.Margin = UiTheme.Pad(0, 0, 10, 0);
+        noticeBtn.FitWidth(94);
         import.Margin = UiTheme.Pad(0, 0, 10, 0);
         import.FitWidth(94);
         enrich.FitWidth(128);
+        topActions.Controls.Add(noticeBtn);
         topActions.Controls.Add(import);
         topActions.Controls.Add(enrich);
 
@@ -631,11 +636,47 @@ internal sealed class DeskWindow : Form
 
         // === Main Content Body ===
         var body = MakeLayout(1, 100);
-        body.Padding = UiTheme.Pad(22, 16, 22, 12);
+        body.Padding = UiTheme.Pad(22, 12, 22, 12);
+        RowHeight(body, 46);
         RowHeight(body, 110);
         RowHeight(body, 104);
         RowHeight(body, 0);
         root.Controls.Add(body, 0, 1);
+
+        // --- Free & Anti-Scam Notice Strip ---
+        var noticeBar = new CardPanel {
+            Dock = DockStyle.Fill, FillColor = UiTheme.BrandTint, BorderColor = UiTheme.BrandBorder,
+            Radius = UiTheme.S(10), Margin = UiTheme.Pad(0, 0, 0, 10), Padding = UiTheme.Pad(14, 0, 14, 0)
+        };
+        var noticeLayout = MakeLayout(4, 0, 100, 0, 0);
+        var noticeTag = new BadgeLabel("免费开源 · 谨防受骗", UiTheme.Brand, UiTheme.Surface, UiTheme.BrandBorder);
+        noticeTag.Anchor = AnchorStyles.Left;
+        noticeTag.Margin = UiTheme.Pad(0, 0, 10, 0);
+        var noticeMsg = LabelFor("付费购买请立即退款举报；仅限公开数据备份学习，严禁开盒/人肉/网暴等违法行为 · 官方开源：", 8.5f, false, UiTheme.InkSoft);
+        noticeMsg.AutoEllipsis = true;
+        noticeMsg.AutoSize = false;
+        noticeMsg.Dock = DockStyle.Fill;
+        noticeMsg.TextAlign = ContentAlignment.MiddleLeft;
+        var repoLink = new LinkLabel {
+            Text = RepoUrl, Font = UiTheme.Face(8.5f, true), AutoSize = true,
+            LinkColor = UiTheme.Brand, ActiveLinkColor = UiTheme.BrandDown, VisitedLinkColor = UiTheme.Brand,
+            LinkBehavior = LinkBehavior.HoverUnderline, Anchor = AnchorStyles.Left,
+            Margin = UiTheme.Pad(6, 0, 10, 0), BackColor = Color.Transparent, Cursor = Cursors.Hand
+        };
+        repoLink.LinkClicked += (s, e) => OpenRepoUrl();
+        var moreNotice = new LinkLabel {
+            Text = "完整声明", Font = UiTheme.Face(8.5f, true), AutoSize = true,
+            LinkColor = UiTheme.Brand, ActiveLinkColor = UiTheme.BrandDown, VisitedLinkColor = UiTheme.Brand,
+            LinkBehavior = LinkBehavior.HoverUnderline, Anchor = AnchorStyles.Right,
+            Margin = new Padding(0), BackColor = Color.Transparent, Cursor = Cursors.Hand
+        };
+        moreNotice.LinkClicked += (s, e) => ShowNoticeDialog();
+        noticeLayout.Controls.Add(noticeTag, 0, 0);
+        noticeLayout.Controls.Add(noticeMsg, 1, 0);
+        noticeLayout.Controls.Add(repoLink, 2, 0);
+        noticeLayout.Controls.Add(moreNotice, 3, 0);
+        noticeBar.Controls.Add(noticeLayout);
+        body.Controls.Add(noticeBar, 0, 0);
 
         // --- Card 1: Collect Input Card ---
         var collectCard = new CardPanel { Dock = DockStyle.Fill, Margin = UiTheme.Pad(0, 0, 0, 12), Padding = UiTheme.Pad(18, 12, 18, 14) };
@@ -678,7 +719,7 @@ internal sealed class DeskWindow : Form
         collect.Controls.Add(start, 2, 1);
         collect.Controls.Add(stop, 3, 1);
         collectCard.Controls.Add(collect);
-        body.Controls.Add(collectCard, 0, 0);
+        body.Controls.Add(collectCard, 0, 1);
 
         // --- Card 2: KPI Metric Cards ---
         var stats = MakeLayout(4, 25, 25, 25, 25);
@@ -715,7 +756,7 @@ internal sealed class DeskWindow : Form
             card.Controls.Add(inner);
             stats.Controls.Add(card, i, 0);
         }
-        body.Controls.Add(stats, 0, 1);
+        body.Controls.Add(stats, 0, 2);
 
         // --- Card 3: Unified Toolbar + Table Workspace Card ---
         var dataCard = new CardPanel { Dock = DockStyle.Fill, Padding = UiTheme.Pad(2, 6, 2, 8), Margin = new Padding(0) };
@@ -853,7 +894,7 @@ internal sealed class DeskWindow : Form
 
         dataLayout.Controls.Add(resultHost, 0, 1);
         dataCard.Controls.Add(dataLayout);
-        body.Controls.Add(dataCard, 0, 2);
+        body.Controls.Add(dataCard, 0, 3);
 
         // === Bottom Footer ===
         var foot = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.Surface, Margin = new Padding(0) };
@@ -894,6 +935,7 @@ internal sealed class DeskWindow : Form
 
         // === Events ===
         pulseTimer.Tick += (s, e) => { pulsePos += UiTheme.S(14); busyRail.Invalidate(); };
+        noticeBtn.Click += (s, e) => ShowNoticeDialog();
         import.Click += (s, e) => OpenLocal();
         start.Click += async (s, e) => await Collect();
         stop.Click += (s, e) => { if (active != null) { active.Cancel(); SetStatus("正在保存已取得的记录…", UiTheme.Amber); } };
@@ -1225,6 +1267,86 @@ internal sealed class DeskWindow : Form
             actions.Controls.Add(copyBtn);
             actions.Controls.Add(linkBtn);
             layout.Controls.Add(actions, 0, 4);
+
+            wrap.Controls.Add(layout);
+            outer.Controls.Add(wrap);
+            dlg.Controls.Add(outer);
+            dlg.ShowDialog(this);
+        }
+    }
+
+    void OpenRepoUrl()
+    {
+        try { Process.Start(new ProcessStartInfo(RepoUrl) { UseShellExecute = true }); }
+        catch (Exception ex) { SetStatus("无法打开浏览器：" + ex.Message, UiTheme.Rose); }
+    }
+
+    void ShowNoticeDialog()
+    {
+        using (var dlg = new Form {
+            Text = "免费开源与合规使用公告", Font = Font, Icon = Icon, AutoScaleMode = AutoScaleMode.None,
+            Size = new Size(UiTheme.S(620), UiTheme.S(460)),
+            MinimumSize = new Size(UiTheme.S(520), UiTheme.S(400)),
+            StartPosition = FormStartPosition.CenterParent, BackColor = UiTheme.Canvas
+        }) {
+            var outer = new Panel { Dock = DockStyle.Fill, Padding = UiTheme.Pad(18), BackColor = UiTheme.Canvas };
+            var wrap = new CardPanel { Dock = DockStyle.Fill, Padding = UiTheme.Pad(22, 18, 22, 18) };
+            var layout = MakeLayout(1, 100);
+            RowAuto(layout);
+            RowHeight(layout, 0);
+            RowHeight(layout, 50);
+
+            var head = Flow();
+            head.Margin = UiTheme.Pad(0, 0, 0, 10);
+            var hTitle = LabelFor("免费开源与合规使用公告", 13.5f, true, UiTheme.Ink);
+            hTitle.Margin = UiTheme.Pad(0, 0, 10, 0);
+            var hBadge = new BadgeLabel("完全免费 · 谨防受骗", UiTheme.Brand, UiTheme.BrandTint, UiTheme.BrandBorder);
+            hBadge.Anchor = AnchorStyles.Left;
+            head.Controls.Add(hTitle);
+            head.Controls.Add(hBadge);
+            layout.Controls.Add(head, 0, 0);
+
+            string noticeBody =
+                "1. 完全免费开源 · 谨防倒卖受骗\r\n" +
+                "本软件「贴吧回复工作台（氖猫优化版）」为完全免费开源工具，绝不以任何形式收费。如果您是在闲鱼、淘宝、社交平台或群聊中花钱购买获得的，请立即申请退款并举报倒卖者！\r\n\r\n" +
+                "唯一官方 GitHub 开源地址：\r\n" + RepoUrl + "\r\n\r\n" +
+                "2. 严禁违法行为与“开盒”\r\n" +
+                "本软件不支持且严禁用于任何违法违规行为，包括但不限于：人肉搜索、“开盒”、侵犯公民个人信息、网络暴力、挂人诽谤、恶意骚扰、批量数据倒卖或任何商业用途。\r\n\r\n" +
+                "3. 技术边界与责任声明\r\n" +
+                "本工具仅用于技术学习与个人公开数据整理，不登录账号，不提供绕过隐私设置、破解验证或突破平台访问限制的功能。请严格遵守相关法律法规及百度贴吧服务条款；一切因违规使用或传播导出数据产生的法律责任与后果均由使用者自行承担，与项目作者无关。";
+
+            var boxHost = new Panel { Dock = DockStyle.Fill, Padding = UiTheme.Pad(12), BackColor = UiTheme.SurfaceAlt, Margin = UiTheme.Pad(0, 2, 0, 10) };
+            boxHost.Paint += (s, e) => {
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using (var p = UiTheme.RoundRect(new RectangleF(0.5f, 0.5f, boxHost.Width - 1.5f, boxHost.Height - 1.5f), UiTheme.Sf(8f)))
+                using (var pen = new Pen(UiTheme.Border, 1f)) e.Graphics.DrawPath(pen, p);
+            };
+            var textBox = new TextBox {
+                Text = noticeBody, ReadOnly = true, Multiline = true, BorderStyle = BorderStyle.None,
+                Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical,
+                BackColor = UiTheme.SurfaceAlt, ForeColor = UiTheme.InkSoft, Font = UiTheme.Face(9.5f, false)
+            };
+            boxHost.Controls.Add(textBox);
+            layout.Controls.Add(boxHost, 0, 1);
+
+            var actions = Flow();
+            actions.Anchor = AnchorStyles.Right;
+            var copyRepo = new PillButton("复制 GitHub 链接", PillStyle.Secondary, 34);
+            copyRepo.Margin = UiTheme.Pad(0, 8, 8, 0);
+            copyRepo.FitWidth(128);
+            copyRepo.Click += (s, e) => { try { Clipboard.SetText(RepoUrl); copyRepo.Text = "已复制链接"; } catch {} };
+            var goRepo = new PillButton("访问 GitHub", PillStyle.Secondary, 34);
+            goRepo.Margin = UiTheme.Pad(0, 8, 8, 0);
+            goRepo.FitWidth(104);
+            goRepo.Click += (s, e) => OpenRepoUrl();
+            var okBtn = new PillButton("同意并继续", PillStyle.Primary, 34);
+            okBtn.Margin = UiTheme.Pad(0, 8, 0, 0);
+            okBtn.FitWidth(104);
+            okBtn.Click += (s, e) => dlg.Close();
+            actions.Controls.Add(copyRepo);
+            actions.Controls.Add(goRepo);
+            actions.Controls.Add(okBtn);
+            layout.Controls.Add(actions, 0, 2);
 
             wrap.Controls.Add(layout);
             outer.Controls.Add(wrap);
