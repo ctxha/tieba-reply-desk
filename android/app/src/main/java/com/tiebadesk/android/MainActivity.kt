@@ -45,6 +45,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -74,6 +76,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -127,6 +130,10 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private const val REPO_URL = "https://github.com/ctxha/tieba-reply-desk"
+private const val PREF_NAME = "tieba_desk_prefs"
+private const val KEY_NOTICE_SEEN = "free_notice_seen_v1"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TiebaDeskApp(vm: DeskViewModel = viewModel()) {
@@ -134,9 +141,26 @@ fun TiebaDeskApp(vm: DeskViewModel = viewModel()) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
+    val prefs = remember { context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE) }
 
     var selectedReply by remember { mutableStateOf<ReplyRecord?>(null) }
     var showExportMenu by remember { mutableStateOf(false) }
+    var showNoticeBanner by remember { mutableStateOf(true) }
+    var showNoticeDialog by remember { mutableStateOf(!prefs.getBoolean(KEY_NOTICE_SEEN, false)) }
+
+    fun openRepoUrl() {
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(REPO_URL)))
+        } catch (e: Exception) {
+            Toast.makeText(context, "无法打开浏览器：${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun copyRepoUrl() {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("GitHub 仓库地址", REPO_URL))
+        Toast.makeText(context, "已复制官方 GitHub 链接", Toast.LENGTH_SHORT).show()
+    }
 
     val openCsvLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -214,6 +238,7 @@ fun TiebaDeskApp(vm: DeskViewModel = viewModel()) {
                 hasData = state.records.isNotEmpty(),
                 showExportMenu = showExportMenu,
                 onToggleExportMenu = { showExportMenu = it },
+                onShowNotice = { showNoticeDialog = true },
                 onOpenCsv = { openCsvLauncher.launch(arrayOf("text/*", "application/octet-stream")) },
                 onRecheck = { vm.recheckGrades() },
                 onExportExcel = {
@@ -245,6 +270,16 @@ fun TiebaDeskApp(vm: DeskViewModel = viewModel()) {
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            if (showNoticeBanner) {
+                item(key = "free-notice-banner") {
+                    FreeNoticeBanner(
+                        onOpenRepo = ::openRepoUrl,
+                        onCopyRepo = ::copyRepoUrl,
+                        onDismiss = { showNoticeBanner = false }
+                    )
+                }
+            }
+
             item(key = "collect-card") {
                 CollectCard(
                     state = state,
@@ -308,6 +343,17 @@ fun TiebaDeskApp(vm: DeskViewModel = viewModel()) {
         }
     }
 
+    if (showNoticeDialog) {
+        FreeNoticeDialog(
+            onOpenRepo = ::openRepoUrl,
+            onCopyRepo = ::copyRepoUrl,
+            onDismiss = {
+                prefs.edit().putBoolean(KEY_NOTICE_SEEN, true).apply()
+                showNoticeDialog = false
+            }
+        )
+    }
+
     val activeReply = selectedReply
     if (activeReply != null) {
         ReplyDetailSheet(
@@ -337,6 +383,7 @@ private fun HeaderBar(
     hasData: Boolean,
     showExportMenu: Boolean,
     onToggleExportMenu: (Boolean) -> Unit,
+    onShowNotice: () -> Unit,
     onOpenCsv: () -> Unit,
     onRecheck: () -> Unit,
     onExportExcel: () -> Unit,
@@ -352,16 +399,16 @@ private fun HeaderBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                NeonCatBadgeIcon(modifier = Modifier.size(36.dp))
-                Spacer(modifier = Modifier.width(10.dp))
+                NeonCatBadgeIcon(modifier = Modifier.size(34.dp))
+                Spacer(modifier = Modifier.width(9.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = "贴吧回复工作台",
-                            fontSize = 15.5.sp,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             color = NeonColors.Ink,
                             maxLines = 1,
@@ -378,7 +425,7 @@ private fun HeaderBar(
                         )
                     }
                     Text(
-                        text = "同吧复用 · 客户端协议 · Excel 导出",
+                        text = "免费开源 · 同吧复用 · Excel 导出",
                         fontSize = 11.sp,
                         color = NeonColors.Muted,
                         maxLines = 1,
@@ -386,26 +433,37 @@ private fun HeaderBar(
                     )
                 }
 
-                IconButton(onClick = onOpenCsv, enabled = !isBusy, modifier = Modifier.size(38.dp)) {
+                IconButton(onClick = onShowNotice, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Campaign,
+                        contentDescription = "免费开源公告",
+                        tint = NeonColors.Brand,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(onClick = onOpenCsv, enabled = !isBusy, modifier = Modifier.size(34.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.FolderOpen,
                         contentDescription = "打开 CSV",
-                        tint = if (!isBusy) NeonColors.InkSoft else NeonColors.Faint
+                        tint = if (!isBusy) NeonColors.InkSoft else NeonColors.Faint,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
-                IconButton(onClick = onRecheck, enabled = !isBusy && hasData, modifier = Modifier.size(38.dp)) {
+                IconButton(onClick = onRecheck, enabled = !isBusy && hasData, modifier = Modifier.size(34.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
                         contentDescription = "补查等级",
-                        tint = if (!isBusy && hasData) NeonColors.InkSoft else NeonColors.Faint
+                        tint = if (!isBusy && hasData) NeonColors.InkSoft else NeonColors.Faint,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
                 Box {
-                    IconButton(onClick = { onToggleExportMenu(true) }, enabled = !isBusy && hasData, modifier = Modifier.size(38.dp)) {
+                    IconButton(onClick = { onToggleExportMenu(true) }, enabled = !isBusy && hasData, modifier = Modifier.size(34.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.Download,
                             contentDescription = "导出",
-                            tint = if (!isBusy && hasData) NeonColors.Emerald else NeonColors.Faint
+                            tint = if (!isBusy && hasData) NeonColors.Emerald else NeonColors.Faint,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                     DropdownMenu(
@@ -1164,6 +1222,169 @@ private fun ReplyDetailSheet(
             Spacer(modifier = Modifier.height(16.dp))
         }
     }
+}
+
+@Composable
+private fun FreeNoticeBanner(
+    onOpenRepo: () -> Unit,
+    onCopyRepo: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = NeonColors.BrandTint,
+        border = BorderStroke(1.dp, NeonColors.BrandBorder)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.Campaign,
+                        contentDescription = null,
+                        tint = NeonColors.Brand,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "完全免费开源 · 谨防倒卖受骗",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = NeonColors.Brand
+                    )
+                }
+                IconButton(onClick = onDismiss, modifier = Modifier.size(22.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "收起公告",
+                        tint = NeonColors.Muted,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "本软件完全免费开源，付费购买请立即退款举报；仅限公开数据学习与个人备份，严禁用于开盒、人肉、网暴等任何违法行为。",
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+                color = NeonColors.InkSoft
+            )
+            Spacer(modifier = Modifier.height(5.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = REPO_URL,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = NeonColors.Brand,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(onClick = onOpenRepo)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "复制",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = NeonColors.Brand,
+                    modifier = Modifier.clickable(onClick = onCopyRepo)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FreeNoticeDialog(
+    onOpenRepo: () -> Unit,
+    onCopyRepo: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = NeonColors.Surface,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.Campaign,
+                contentDescription = null,
+                tint = NeonColors.Brand,
+                modifier = Modifier.size(28.dp)
+            )
+        },
+        title = {
+            Text(
+                text = "免费开源与合规使用公告",
+                fontWeight = FontWeight.Bold,
+                color = NeonColors.Ink
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                Text(
+                    text = "1. 完全免费开源 · 谨防倒卖受骗\n本软件「贴吧回复工作台（氖猫优化版）」为完全免费开源项目，绝不以任何形式收费。如您是在闲鱼、淘宝、社交平台或群聊中花钱购买获得的，请立即申请退款并举报倒卖者！",
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    color = NeonColors.InkSoft
+                )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = NeonColors.BrandTint,
+                    border = BorderStroke(1.dp, NeonColors.BrandBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenRepo)
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text("唯一官方 GitHub 开源地址（点击前往）：", fontSize = 11.sp, color = NeonColors.Muted)
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(REPO_URL, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = NeonColors.Brand)
+                    }
+                }
+                Text(
+                    text = "2. 严禁违法行为与“开盒”\n本软件不支持且严禁用于任何违法违规行为，包括但不限于：人肉搜索、“开盒”、侵犯公民个人信息、网络暴力、挂人诽谤、恶意骚扰、批量数据倒卖或任何商业用途。",
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.5.sp,
+                    color = NeonColors.InkSoft
+                )
+                Text(
+                    text = "3. 技术边界与责任声明\n本工具仅用于技术学习与个人公开数据整理，不登录账号，不提供绕过隐私设置、破解验证或突破平台访问限制的功能。使用本软件即表示您同意严格遵守相关法律法规及百度贴吧服务条款；一切因违规使用或传播导出数据产生的法律责任均由使用者自行承担，与项目作者无关。",
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    color = NeonColors.Muted
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = NeonColors.Brand),
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Text("同意并继续使用")
+            }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = onCopyRepo) {
+                    Text("复制链接", color = NeonColors.Brand)
+                }
+                TextButton(onClick = onOpenRepo) {
+                    Text("访问 GitHub", color = NeonColors.Brand)
+                }
+            }
+        }
+    )
 }
 
 private fun queryFileName(context: Context, uri: Uri): String? {
