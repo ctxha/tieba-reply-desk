@@ -92,7 +92,16 @@ object TiebaClient {
         return map
     }
 
-    private fun cleanPortrait(raw: String): String = raw.substringBefore('?')
+    private fun cleanPortrait(raw: String): String {
+        val cleaned = raw.trim().substringBefore('?')
+        return if (cleaned.startsWith("tb.")) cleaned else ""
+    }
+
+    private fun JSONObject.safeString(key: String): String {
+        if (isNull(key)) return ""
+        val v = optString(key, "")
+        return if (v == "null") "" else v
+    }
 
     private fun readStreamBytes(stream: InputStream, encoding: String?): ByteArray {
         val wrapped = when {
@@ -246,7 +255,7 @@ object TiebaClient {
                 val panel = getJson("$WEB_SITE/home/get/panel?$key=${URLEncoder.encode(value, "UTF-8")}")
                 val data = panel.optJSONObject("data")
                 if (panel.optInt("no", -1) == 0 && data != null) {
-                    val p = cleanPortrait(data.optString("portrait", ""))
+                    val p = cleanPortrait(data.safeString("portrait"))
                     if (p.isNotBlank()) portrait = p
                 }
             } catch (e: CancellationException) {
@@ -259,12 +268,12 @@ object TiebaClient {
             val uj = getJson("$WEB_SITE/i/sys/user_json?un=${URLEncoder.encode(value, "UTF-8")}&ie=utf-8")
             val creator = uj.optJSONObject("creator")
             val p = cleanPortrait(
-                creator?.optString("portrait", "").orEmpty()
-                    .ifBlank { creator?.optString("itieba_portrait", "").orEmpty() }
+                creator?.safeString("portrait").orEmpty()
+                    .ifBlank { creator?.safeString("itieba_portrait").orEmpty() }
             )
             if (p.isNotBlank()) {
                 portrait = p
-                uidHint = uj.optLong("id", 0L)
+                uidHint = uj.optLong("id", 0L).takeIf { it > 0L } ?: (creator?.optLong("id", 0L) ?: 0L)
             }
         }
 

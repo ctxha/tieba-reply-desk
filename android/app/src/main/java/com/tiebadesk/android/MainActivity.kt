@@ -44,11 +44,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -355,16 +355,19 @@ private fun HeaderBar(
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                NeonCatBadgeIcon(modifier = Modifier.size(38.dp))
+                NeonCatBadgeIcon(modifier = Modifier.size(36.dp))
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = "贴吧回复工作台",
-                            fontSize = 16.sp,
+                            fontSize = 15.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = NeonColors.Ink,
-                            maxLines = 1
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         PillTag(
@@ -383,14 +386,14 @@ private fun HeaderBar(
                     )
                 }
 
-                IconButton(onClick = onOpenCsv, enabled = !isBusy) {
+                IconButton(onClick = onOpenCsv, enabled = !isBusy, modifier = Modifier.size(38.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.FolderOpen,
                         contentDescription = "打开 CSV",
                         tint = if (!isBusy) NeonColors.InkSoft else NeonColors.Faint
                     )
                 }
-                IconButton(onClick = onRecheck, enabled = !isBusy && hasData) {
+                IconButton(onClick = onRecheck, enabled = !isBusy && hasData, modifier = Modifier.size(38.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
                         contentDescription = "补查等级",
@@ -398,7 +401,7 @@ private fun HeaderBar(
                     )
                 }
                 Box {
-                    IconButton(onClick = { onToggleExportMenu(true) }, enabled = !isBusy && hasData) {
+                    IconButton(onClick = { onToggleExportMenu(true) }, enabled = !isBusy && hasData, modifier = Modifier.size(38.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.Download,
                             contentDescription = "导出",
@@ -1048,7 +1051,8 @@ private fun PillTag(text: String, fg: Color, bg: Color, border: Color) {
             fontSize = 10.5.sp,
             fontWeight = FontWeight.Bold,
             color = fg,
-            maxLines = 1
+            maxLines = 1,
+            softWrap = false
         )
     }
 }
@@ -1152,7 +1156,7 @@ private fun ReplyDetailSheet(
                     colors = ButtonDefaults.buttonColors(containerColor = NeonColors.Brand),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("打开原帖")
                 }
