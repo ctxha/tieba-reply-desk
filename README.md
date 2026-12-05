@@ -7,14 +7,14 @@ Android 原生客户端（Kotlin + Jetpack Compose + Material 3），可在手�
 ## 手机版特性
 
 - **原生 Material 3 现代界面**：延续氖猫优化版视觉语言（靛蓝→青色渐变氖猫图标、圆角数据卡片、分段切换器、`Lv.x` 胶囊徽章、详情底部抽屉支持自由选字与一键复制）。
-- **贴吧客户端 Protobuf 协议**：内置纯 Kotlin 轻量 Protobuf 编解码，直接调用 `Profile`（`cmd=303012`）、`UserPost`（`cmd=303002`，单页 50 条）与 `PbFloor`（`cmd=302002`），**免登录、免 Cookie**。
+- **贴吧客户端 Protobuf 协议 + 贴吧 ID 查询**：内置纯 Kotlin 轻量 Protobuf 编解码，直接调用 `GetUserByTiebaUid`（`cmd=309702`）、`Profile`（`cmd=303012`）、`UserPost`（`cmd=303002`，单页 50 条）与 `PbFloor`（`cmd=302002`），支持直接通过**数字贴吧 ID**、个人主页链接、`tb.` portrait 或百度用户名查询，**免登录、免 Cookie**。
 - **同吧复用 + 3 路限流并发核验**：同吧核验到等级后自动复用并标注来源，优先探测楼层回复，显著减少请求数并降低触发风控概率。
 - **完整导入导出与系统分享**：仅需网络权限（通过系统 SAF 文件选择器读写），支持导出带样式/公式/超链接的 `.xlsx` 工作簿、导入桌面端或手机端导出的 CSV 离线浏览与补查等级，并可一键分享给微信/QQ/WPS。
 
 ## 安装与使用
 
 1. 从 [Releases 页面](https://github.com/ctxha/tieba-reply-desk/releases) 下载 `TiebaReplyDesk-NeonCat-Android.apk`（支持 Android 8.0 及以上）。
-2. 在手机上安装并打开，输入贴吧网页版个人主页链接、`tb.` 开头的 `portrait` 或百度用户名，点击「开始采集」。
+2. 在手机上安装并打开，输入贴吧网页版个人主页链接、数字贴吧 ID（如 `3852603603` 或 `贴吧ID：3852603603`）、`tb.` 开头的 `portrait` 或百度用户名，点击「开始采集」。
 3. 点击「按吧汇总」中的任意贴吧即可查看该吧全部发言；点击单条回复可查看全文、复制正文或跳转原帖；点击右上角图标可打开 CSV、离线补查等级、导出或分享 Excel/CSV。
 
 ## 从源码构建

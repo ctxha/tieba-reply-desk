@@ -119,6 +119,18 @@ internal class ProtoFields(raw: ByteArray) {
             return buildMessage { writeBytes(it, 1, data) }
         }
 
+        fun tiebaUidRequest(tiebaUid: String): ByteArray {
+            val common = buildMessage {
+                writeInt(it, 1, 2L)
+                writeBytes(it, 2, "22.15.1.0".toByteArray(Charsets.US_ASCII))
+            }
+            val data = buildMessage {
+                writeBytes(it, 1, common)
+                writeBytes(it, 2, tiebaUid.toByteArray(Charsets.UTF_8))
+            }
+            return buildMessage { writeBytes(it, 1, data) }
+        }
+
         fun userPostRequest(uid: Long, page: Int, count: Int): ByteArray {
             val common = buildMessage {
                 writeInt(it, 1, 2L)

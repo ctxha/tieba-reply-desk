@@ -29,7 +29,7 @@ data class DeskUiState(
     val targetInput: String = "",
     val verifyGrades: Boolean = true,
     val isBusy: Boolean = false,
-    val statusText: String = "就绪 — 输入贴吧主页链接或用户名开始采集",
+    val statusText: String = "就绪 — 输入主页链接、贴吧 ID 或用户名开始采集",
     val statusTone: StatusTone = StatusTone.READY,
     val records: List<ReplyRecord> = emptyList(),
     val groups: List<ForumGroup> = emptyList(),
@@ -130,7 +130,7 @@ class DeskViewModel : ViewModel() {
         val input = _state.value.targetInput.trim()
         val doGrades = _state.value.verifyGrades
         if (input.isEmpty()) {
-            _state.update { it.copy(statusText = "请输入贴吧个人主页链接、portrait 或百度用户名", statusTone = StatusTone.WARN) }
+            _state.update { it.copy(statusText = "请输入个人主页链接、数字贴吧 ID、portrait 或百度用户名", statusTone = StatusTone.WARN) }
             return
         }
 

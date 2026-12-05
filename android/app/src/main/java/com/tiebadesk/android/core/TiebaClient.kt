@@ -43,6 +43,9 @@ object TiebaClient {
     private const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     private const val BOUNDARY = "-*endfield-"
+    private val TIEBA_UID_PREFIX_REGEX =
+        Regex("^(?:(?:贴吧\\s*id|tieba_?u?id)\\s*[:：=]?\\s*|id\\s*[:：=\\s]\\s*)(\\d{4,15})$", RegexOption.IGNORE_CASE)
+    private val PURE_DIGITS_REGEX = Regex("^\\d{4,15}$")
 
     fun parseTarget(input: String): Pair<String, String> {
         var value = input.trim()
@@ -54,12 +57,12 @@ object TiebaClient {
             val uri = try {
                 URI(value)
             } catch (_: Exception) {
-                throw IllegalArgumentException("请粘贴贴吧网页版个人主页链接，或输入百度用户名。")
+                throw IllegalArgumentException("请粘贴贴吧网页版个人主页链接，或输入贴吧 ID、百度用户名。")
             }
             val host = uri.host ?: ""
             val path = (uri.path ?: "").trimEnd('/')
             if (host != "tieba.baidu.com" || (uri.scheme != "https" && uri.scheme != "http") || path != "/home/main") {
-                throw IllegalArgumentException("请粘贴贴吧网页版个人主页链接，或输入百度用户名。")
+                throw IllegalArgumentException("请粘贴贴吧网页版个人主页链接，或输入贴吧 ID、百度用户名。")
             }
             val queryParams = parseQuery(uri.rawQuery ?: "")
             val idVal = queryParams["id"]
@@ -72,9 +75,17 @@ object TiebaClient {
             }
         } else if (value.startsWith("tb.")) {
             key = "id"
+        } else {
+            val prefixed = TIEBA_UID_PREFIX_REGEX.matchEntire(value)
+            if (prefixed != null) {
+                key = "tieba_uid"
+                value = prefixed.groupValues[1]
+            } else if (PURE_DIGITS_REGEX.matches(value)) {
+                key = "tieba_uid"
+            }
         }
         if (value.isBlank() || value.length > 250 || value.any { it.isISOControl() }) {
-            throw IllegalArgumentException("请输入含 id 或 un 的个人主页链接，或输入百度用户名。")
+            throw IllegalArgumentException("请输入个人主页链接、贴吧 ID 或百度用户名。")
         }
         return key to value
     }
@@ -246,13 +257,36 @@ object TiebaClient {
         }
 
     suspend fun resolveAccount(input: String): ResolvedAccount {
-        val (key, value) = parseTarget(input)
-        var portrait = if (key == "id" && value.startsWith("tb.")) cleanPortrait(value) else ""
+        val (parsedKey, value) = parseTarget(input)
+        var lookupKey = parsedKey
+        var portrait = if (lookupKey == "id" && value.startsWith("tb.")) cleanPortrait(value) else ""
         var uidHint = 0L
+
+        if (portrait.isEmpty() && lookupKey == "tieba_uid") {
+            try {
+                val rawUid = postProto("/c/u/user/getUserByTiebaUid", 309702, ProtoFields.tiebaUidRequest(value))
+                val uidRoot = ProtoFields(rawUid)
+                if (uidRoot.child(1).number(1) == 0L) {
+                    val u = uidRoot.child(2).child(1)
+                    val p = cleanPortrait(u.text(5))
+                    if (p.isNotBlank()) {
+                        portrait = p
+                        uidHint = u.number(2)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+            if (portrait.isEmpty()) {
+                // Fall back to Baidu username lookup if the digits were actually a numeric username.
+                lookupKey = "un"
+            }
+        }
 
         if (portrait.isEmpty()) {
             try {
-                val panel = getJson("$WEB_SITE/home/get/panel?$key=${URLEncoder.encode(value, "UTF-8")}")
+                val panel = getJson("$WEB_SITE/home/get/panel?$lookupKey=${URLEncoder.encode(value, "UTF-8")}")
                 val data = panel.optJSONObject("data")
                 if (panel.optInt("no", -1) == 0 && data != null) {
                     val p = cleanPortrait(data.safeString("portrait"))
@@ -264,7 +298,7 @@ object TiebaClient {
             }
         }
 
-        if (portrait.isEmpty() && key == "un") {
+        if (portrait.isEmpty() && lookupKey == "un") {
             val uj = getJson("$WEB_SITE/i/sys/user_json?un=${URLEncoder.encode(value, "UTF-8")}&ie=utf-8")
             val creator = uj.optJSONObject("creator")
             val p = cleanPortrait(
@@ -278,7 +312,7 @@ object TiebaClient {
         }
 
         if (portrait.isBlank()) {
-            throw IOException("未能识别账号，请复制网页版个人主页中带 id 的链接或输入准确百度用户名。")
+            throw IOException("未能识别账号，请确认主页链接、贴吧 ID 或百度用户名是否正确。")
         }
 
         val rawProf = postProto("/c/u/user/profile", 303012, ProtoFields.profileRequest(portrait))
@@ -294,7 +328,7 @@ object TiebaClient {
         }
         val uid = user.number(2).takeIf { it > 0L } ?: uidHint
         if (uid <= 0L) {
-            throw IOException("未能识别账号编号，请确认主页链接或用户名是否正确。")
+            throw IOException("未能识别账号编号，请确认主页链接、贴吧 ID 或用户名是否正确。")
         }
         val displayName = user.text(4).ifBlank { user.text(3).ifBlank { value } }
         return ResolvedAccount(uid = uid, portrait = portrait, displayName = displayName)

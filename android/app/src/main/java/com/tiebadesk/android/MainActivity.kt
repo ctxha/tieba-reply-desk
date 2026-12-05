@@ -562,7 +562,7 @@ private fun CollectCard(
                 singleLine = true,
                 placeholder = {
                     Text(
-                        text = "粘贴个人主页链接、tb. portrait 或百度用户名",
+                        text = "粘贴主页链接、数字贴吧 ID、portrait 或用户名",
                         fontSize = 13.sp,
                         color = NeonColors.Faint,
                         maxLines = 1,
@@ -1050,7 +1050,7 @@ private fun EmptyStateCard(hasData: Boolean) {
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = if (hasData) "试试清空搜索关键词或切换贴吧筛选" else "输入个人主页链接或用户名开始采集，或点击右上角打开本地 CSV",
+                text = if (hasData) "试试清空搜索关键词或切换贴吧筛选" else "输入个人主页链接、数字贴吧 ID 或用户名开始采集，或点击右上角打开本地 CSV",
                 fontSize = 12.5.sp,
                 color = NeonColors.Muted
             )

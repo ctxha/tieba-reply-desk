@@ -27,13 +27,23 @@ class CoreTests {
         val floor = ProtoFields(ProtoFields.floorRequest(12345L, 67890L, true)).child(1)
         assertEquals(12345L, floor.number(1))
         assertEquals(67890L, floor.number(3))
+
+        val tuid = ProtoFields(ProtoFields.tiebaUidRequest("3852603603")).child(1)
+        assertEquals("3852603603", tuid.text(2))
+        assertEquals(2L, tuid.child(1).number(1))
     }
 
     @Test
-    fun parseTargetHandlesUrlsPortraitsAndUsernames() {
+    fun parseTargetHandlesUrlsPortraitsTiebaUidAndUsernames() {
         assertEquals("id" to "tb.1.abc", TiebaClient.parseTarget("https://tieba.baidu.com/home/main?id=tb.1.abc"))
         assertEquals("id" to "tb.1.abc", TiebaClient.parseTarget("tb.1.abc"))
         assertEquals("un" to "贴吧小管家", TiebaClient.parseTarget("贴吧小管家"))
+        assertEquals("tieba_uid" to "3852603603", TiebaClient.parseTarget("3852603603"))
+        assertEquals("tieba_uid" to "3852603603", TiebaClient.parseTarget("贴吧ID：3852603603"))
+        assertEquals("tieba_uid" to "3852603603", TiebaClient.parseTarget("ID: 3852603603"))
+        assertEquals("tieba_uid" to "3852603603", TiebaClient.parseTarget("tieba_uid=3852603603"))
+        assertEquals("un" to "idv9th", TiebaClient.parseTarget("idv9th"))
+        assertEquals("un" to "id123456", TiebaClient.parseTarget("id123456"))
     }
 
     @Test
@@ -94,10 +104,15 @@ class CoreTests {
             val acc = TiebaClient.resolveAccount("贴吧小管家")
             assertTrue("uid must be > 0", acc.uid > 0L)
             assertTrue("portrait must start with tb.", acc.portrait.startsWith("tb."))
-            val page1 = TiebaClient.fetchUserPostPage(acc, 1, 20)
+            val byUid = TiebaClient.resolveAccount("3852603603")
+            assertEquals("tieba_uid must resolve same uid", acc.uid, byUid.uid)
+            assertEquals("tieba_uid must resolve same portrait", acc.portrait, byUid.portrait)
+            val byPrefix = TiebaClient.resolveAccount("贴吧ID：3852603603")
+            assertEquals("prefixed tieba_uid must resolve same uid", acc.uid, byPrefix.uid)
+            val page1 = TiebaClient.fetchUserPostPage(byUid, 1, 20)
             assertTrue("page1 must have replies", page1.rows.isNotEmpty())
-            val graded = PublicGrades(3).fill(page1.rows.take(5), acc.portrait)
-            println("LIVE ANDROID CORE OK: uid=${acc.uid}, rows=${page1.rows.size}, graded=${graded.count { it.hasGrade }}/${graded.size}")
+            val graded = PublicGrades(3).fill(page1.rows.take(5), byUid.portrait)
+            println("LIVE ANDROID CORE OK: uid=${byUid.uid}, rows=${page1.rows.size}, graded=${graded.count { it.hasGrade }}/${graded.size}")
             assertTrue("at least one grade verified", graded.any { it.hasGrade })
         }
     }
