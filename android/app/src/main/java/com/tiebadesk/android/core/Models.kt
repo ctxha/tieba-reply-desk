@@ -39,6 +39,7 @@ data class ForumGroup(
     val name: String,
     val replies: List<ReplyRecord>,
     val gradedCount: Int,
+    val maxLevel: Int = 0,
     val levelsText: String,
     val latestTime: String
 ) {
@@ -70,12 +71,16 @@ object Reports {
                     name = forumName,
                     replies = sorted,
                     gradedCount = sorted.count { it.hasGrade },
+                    maxLevel = grades.lastOrNull() ?: 0,
                     levelsText = grades.joinToString("、"),
                     latestTime = sorted.maxOfOrNull { it.time } ?: ""
                 )
             }
             .sortedWith(
-                compareByDescending<ForumGroup> { it.replies.size }.thenBy { it.name }
+                compareByDescending<ForumGroup> { it.maxLevel }
+                    .thenByDescending { it.replies.size }
+                    .thenByDescending { it.latestTime }
+                    .thenBy { it.name }
             )
     }
 

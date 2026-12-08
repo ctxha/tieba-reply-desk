@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -36,6 +37,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,6 +46,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Close
@@ -79,6 +82,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -134,6 +138,13 @@ private const val REPO_URL = "https://github.com/ctxha/tieba-reply-desk"
 private const val PREF_NAME = "tieba_desk_prefs"
 private const val KEY_NOTICE_SEEN = "free_notice_seen_v1"
 
+private data class SavedForumsScroll(
+    val anchorKey: Any?,
+    val index: Int,
+    val offset: Int,
+    val bannerVisible: Boolean
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TiebaDeskApp(vm: DeskViewModel = viewModel()) {
@@ -142,11 +153,82 @@ fun TiebaDeskApp(vm: DeskViewModel = viewModel()) {
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE) }
+    val listState = rememberLazyListState()
 
     var selectedReply by remember { mutableStateOf<ReplyRecord?>(null) }
     var showExportMenu by remember { mutableStateOf(false) }
     var showNoticeBanner by remember { mutableStateOf(true) }
     var showNoticeDialog by remember { mutableStateOf(!prefs.getBoolean(KEY_NOTICE_SEEN, false)) }
+    var savedForumsScroll by remember { mutableStateOf<SavedForumsScroll?>(null) }
+    var pendingRestoreForums by remember { mutableStateOf(false) }
+    var pendingScrollToPosts by remember { mutableStateOf(false) }
+
+    fun saveForumsScrollSnapshot() {
+        val firstVisible = listState.layoutInfo.visibleItemsInfo.firstOrNull()
+        savedForumsScroll = SavedForumsScroll(
+            anchorKey = firstVisible?.key,
+            index = listState.firstVisibleItemIndex,
+            offset = listState.firstVisibleItemScrollOffset,
+            bannerVisible = showNoticeBanner
+        )
+    }
+
+    fun returnToAllForums() {
+        val needsRestore = state.tab != ViewTab.FORUMS || state.selectedForum != null || state.searchQuery.isNotEmpty()
+        vm.returnToAllForums()
+        if (needsRestore && savedForumsScroll != null) {
+            pendingRestoreForums = true
+        }
+    }
+
+    LaunchedEffect(state.datasetGeneration) {
+        savedForumsScroll = null
+        pendingRestoreForums = false
+        pendingScrollToPosts = false
+        if (state.datasetGeneration > 0) {
+            listState.scrollToItem(0, 0)
+        }
+    }
+
+    LaunchedEffect(pendingRestoreForums, state.tab, state.selectedForum, state.searchQuery) {
+        if (!pendingRestoreForums) return@LaunchedEffect
+        if (state.tab != ViewTab.FORUMS || state.selectedForum != null || state.searchQuery.isNotEmpty()) return@LaunchedEffect
+        pendingRestoreForums = false
+        val saved = savedForumsScroll ?: return@LaunchedEffect
+        val headerCount = if (showNoticeBanner) 4 else 3
+        val groups = state.visibleGroups
+        val keyStr = saved.anchorKey as? String
+        val targetIndex = if (keyStr != null && keyStr.startsWith("forum:")) {
+            val forumName = keyStr.removePrefix("forum:")
+            val found = groups.indexOfFirst { it.name == forumName }
+            if (found >= 0) headerCount + found else {
+                val delta = (if (showNoticeBanner) 1 else 0) - (if (saved.bannerVisible) 1 else 0)
+                (saved.index + delta).coerceAtLeast(0)
+            }
+        } else {
+            val delta = (if (showNoticeBanner) 1 else 0) - (if (saved.bannerVisible) 1 else 0)
+            (saved.index + delta).coerceAtLeast(0)
+        }
+        val maxIndex = (headerCount + groups.size - 1).coerceAtLeast(0)
+        listState.scrollToItem(targetIndex.coerceAtMost(maxIndex), saved.offset.coerceAtLeast(0))
+    }
+
+    LaunchedEffect(pendingScrollToPosts, state.tab) {
+        if (!pendingScrollToPosts || state.tab != ViewTab.POSTS) return@LaunchedEffect
+        pendingScrollToPosts = false
+        val filterBarIndex = if (showNoticeBanner) 3 else 2
+        if (listState.firstVisibleItemIndex > filterBarIndex) {
+            listState.scrollToItem(filterBarIndex, 0)
+        }
+    }
+
+    BackHandler(
+        enabled = selectedReply == null &&
+            !showNoticeDialog &&
+            (state.tab == ViewTab.POSTS || state.selectedForum != null)
+    ) {
+        returnToAllForums()
+    }
 
     fun openRepoUrl() {
         try {
@@ -264,6 +346,7 @@ fun TiebaDeskApp(vm: DeskViewModel = viewModel()) {
         }
     ) { innerPadding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
@@ -300,9 +383,29 @@ fun TiebaDeskApp(vm: DeskViewModel = viewModel()) {
             item(key = "filter-bar") {
                 FilterControlsCard(
                     state = state,
-                    onTabChange = vm::setTab,
+                    onTabChange = { targetTab ->
+                        if (targetTab == ViewTab.FORUMS) {
+                            returnToAllForums()
+                        } else {
+                            if (state.tab == ViewTab.FORUMS && state.selectedForum == null) {
+                                saveForumsScrollSnapshot()
+                            }
+                            vm.setTab(ViewTab.POSTS)
+                            pendingScrollToPosts = true
+                        }
+                    },
+                    onReturnToAllForums = ::returnToAllForums,
                     onSearchChange = vm::setSearchQuery,
-                    onForumSelect = vm::setSelectedForum,
+                    onForumSelect = { forumName ->
+                        if (forumName == null && state.tab == ViewTab.FORUMS && state.selectedForum != null) {
+                            returnToAllForums()
+                        } else {
+                            if (state.tab == ViewTab.FORUMS && state.selectedForum == null && forumName != null) {
+                                saveForumsScrollSnapshot()
+                            }
+                            vm.setSelectedForum(forumName)
+                        }
+                    },
                     onOnlyMissingToggle = vm::setOnlyMissing
                 )
             }
@@ -317,7 +420,13 @@ fun TiebaDeskApp(vm: DeskViewModel = viewModel()) {
                     items(groups, key = { "forum:${it.name}" }) { group ->
                         ForumGroupCard(
                             group = group,
-                            onClick = { vm.openForumDetail(group.name) }
+                            onClick = {
+                                if (state.selectedForum == null) {
+                                    saveForumsScrollSnapshot()
+                                }
+                                vm.openForumDetail(group.name)
+                                pendingScrollToPosts = true
+                            }
                         )
                     }
                 }
@@ -755,6 +864,7 @@ private fun KpiCard(
 private fun FilterControlsCard(
     state: DeskUiState,
     onTabChange: (ViewTab) -> Unit,
+    onReturnToAllForums: () -> Unit,
     onSearchChange: (String) -> Unit,
     onForumSelect: (String?) -> Unit,
     onOnlyMissingToggle: (Boolean) -> Unit
@@ -787,6 +897,53 @@ private fun FilterControlsCard(
                 )
             }
 
+            if (state.tab == ViewTab.POSTS && state.selectedForum != null) {
+                val activeGroup = state.groups.firstOrNull { it.name == state.selectedForum }
+                val activeName = activeGroup?.displayName ?: state.selectedForum.ifEmpty { Reports.MISSING_FORUM_LABEL }
+                Surface(
+                    shape = RoundedCornerShape(9.dp),
+                    color = NeonColors.BrandTint,
+                    border = BorderStroke(1.dp, NeonColors.BrandBorder)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onReturnToAllForums)
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "返回全部贴吧",
+                                tint = NeonColors.Brand,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "返回按吧汇总（当前：$activeName）",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = NeonColors.Brand,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "全部贴吧",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = NeonColors.Brand
+                        )
+                    }
+                }
+            }
+
             // Search input
             OutlinedTextField(
                 value = state.searchQuery,
@@ -815,6 +972,16 @@ private fun FilterControlsCard(
 
             // Horizontal filter chips (onlyMissing + top forums)
             if (state.groups.isNotEmpty()) {
+                val chipGroups = remember(state.groups, state.selectedForum) {
+                    val top = state.groups.take(30)
+                    val sel = state.selectedForum
+                    if (sel != null && top.none { it.name == sel }) {
+                        val extra = state.groups.firstOrNull { it.name == sel }
+                        if (extra != null) listOf(extra) + top else top
+                    } else {
+                        top
+                    }
+                }
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -843,7 +1010,7 @@ private fun FilterControlsCard(
                             )
                         )
                     }
-                    items(state.groups.take(30), key = { "chip:${it.name}" }) { g ->
+                    items(chipGroups, key = { "chip:${it.name}" }) { g ->
                         FilterChip(
                             selected = state.selectedForum == g.name,
                             onClick = { onForumSelect(if (state.selectedForum == g.name) null else g.name) },

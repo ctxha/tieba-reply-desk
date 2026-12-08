@@ -15,7 +15,7 @@ Android 原生客户端（Kotlin + Jetpack Compose + Material 3），可在手�
 
 1. 从 [Releases 页面](https://github.com/ctxha/tieba-reply-desk/releases) 下载 `TiebaReplyDesk-NeonCat-Android.apk`（支持 Android 8.0 及以上）。
 2. 在手机上安装并打开，输入贴吧网页版个人主页链接、数字贴吧 ID（如 `3852603603` 或 `贴吧ID：3852603603`）、`tb.` 开头的 `portrait` 或百度用户名，点击「开始采集」。
-3. 点击「按吧汇总」中的任意贴吧即可查看该吧全部发言；点击单条回复可查看全文、复制正文或跳转原帖；点击右上角图标可打开 CSV、离线补查等级、导出或分享 Excel/CSV。
+3. 「按吧汇总」默认按贴吧等级由高到低排列（同等级按回复数排序），点击任意贴吧即可进入该吧发言明细；点击单条回复可查看全文、复制正文或跳转原帖；切回「按吧汇总」或按系统返回键将自动回到「全部贴吧」原浏览位置。点击右上角图标可打开 CSV、离线补查等级、导出或分享 Excel/CSV。
 
 ## 从源码构建
 

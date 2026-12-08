@@ -38,7 +38,8 @@ data class DeskUiState(
     val selectedForum: String? = null, // null = all, "" = missing forum
     val onlyMissing: Boolean = false,
     val fileLabel: String = "贴吧公开回复",
-    val currentPortrait: String? = null
+    val currentPortrait: String? = null,
+    val datasetGeneration: Int = 0
 ) {
     val totalCount: Int get() = records.size
     val forumCount: Int get() = groups.count { it.name.isNotEmpty() }
@@ -117,6 +118,17 @@ class DeskViewModel : ViewModel() {
         }
     }
 
+    fun returnToAllForums() {
+        _state.update {
+            it.copy(
+                tab = ViewTab.FORUMS,
+                selectedForum = null,
+                searchQuery = "",
+                onlyMissing = false
+            )
+        }
+    }
+
     fun stopTask() {
         val job = activeJob
         if (job != null && job.isActive) {
@@ -145,7 +157,8 @@ class DeskViewModel : ViewModel() {
                     searchQuery = "",
                     selectedForum = null,
                     onlyMissing = false,
-                    tab = ViewTab.FORUMS
+                    tab = ViewTab.FORUMS,
+                    datasetGeneration = it.datasetGeneration + 1
                 )
             }
             val collected = ArrayList<ReplyRecord>()
@@ -339,6 +352,7 @@ class DeskViewModel : ViewModel() {
                         selectedForum = null,
                         onlyMissing = false,
                         tab = ViewTab.FORUMS,
+                        datasetGeneration = it.datasetGeneration + 1,
                         statusText = "已打开 $displayName（${loaded.size} 条回复）",
                         statusTone = StatusTone.SUCCESS
                     )

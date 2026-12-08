@@ -68,6 +68,28 @@ class CoreTests {
     }
 
     @Test
+    fun forumGroupsSortByMaxLevelDescendingThenReplyCount() {
+        val records = listOf(
+            ReplyRecord("1", "楼层回复", "2026-12-01 10:00:00", "作者", "无等级多贴吧", "t", "c", "https://tieba.baidu.com/p/1?pid=1#1", "", "缺失", "2026-12-01 11:00:00"),
+            ReplyRecord("2", "楼层回复", "2026-12-02 10:00:00", "作者", "无等级多贴吧", "t", "c", "https://tieba.baidu.com/p/1?pid=2#2", "", "缺失", "2026-12-02 11:00:00"),
+            ReplyRecord("3", "楼层回复", "2026-12-03 10:00:00", "作者", "无等级多贴吧", "t", "c", "https://tieba.baidu.com/p/1?pid=3#3", "", "缺失", "2026-12-03 11:00:00"),
+            ReplyRecord("4", "楼层回复", "2026-12-01 10:00:00", "作者", "九级贴吧B", "t", "c", "https://tieba.baidu.com/p/2?pid=4#4", "9", "ok", "2026-12-01 11:00:00"),
+            ReplyRecord("5", "楼层回复", "2026-12-02 10:00:00", "作者", "九级贴吧A", "t", "c", "https://tieba.baidu.com/p/3?pid=5#5", "9", "ok", "2026-12-02 11:00:00"),
+            ReplyRecord("6", "楼层回复", "2026-12-03 10:00:00", "作者", "九级贴吧A", "t", "c", "https://tieba.baidu.com/p/3?pid=6#6", "8", "ok", "2026-12-03 11:00:00"),
+            ReplyRecord("7", "楼层回复", "2026-12-01 10:00:00", "作者", "十四级贴吧", "t", "c", "https://tieba.baidu.com/p/4?pid=7#7", "14", "ok", "2026-12-01 11:00:00"),
+            ReplyRecord("8", "楼层回复", "2026-12-04 10:00:00", "作者", "无等级单贴吧", "t", "c", "https://tieba.baidu.com/p/5?pid=8#8", "", "缺失", "2026-12-04 11:00:00")
+        )
+        val groups = Reports.groups(records)
+        assertEquals(
+            listOf("十四级贴吧", "九级贴吧A", "九级贴吧B", "无等级多贴吧", "无等级单贴吧"),
+            groups.map { it.name }
+        )
+        assertEquals(14, groups[0].maxLevel)
+        assertEquals(9, groups[1].maxLevel)
+        assertEquals(0, groups[3].maxLevel)
+    }
+
+    @Test
     fun publicLinkWhitelistBlocksUnsafeUrls() {
         assertTrue(Reports.isPublicTiebaLink("https://tieba.baidu.com/p/9982228354?pid=123#123"))
         assertFalse(Reports.isPublicTiebaLink("http://tieba.baidu.com/p/9982228354"))
