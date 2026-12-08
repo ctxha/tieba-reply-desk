@@ -447,6 +447,7 @@ internal sealed class DeskWindow : Form
     const string RepoUrl = "https://github.com/ctxha/tieba-reply-desk";
     readonly TextBox target = new TextBox();
     readonly TextBox search = new TextBox();
+    readonly ComboBox sortBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat };
     readonly ComboBox forum = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat };
     readonly CheckBox grades = new CheckBox { Text = "核验作者吧等级", Checked = true, AutoSize = true, Cursor = Cursors.Hand };
     readonly CheckBox onlyMissing = new CheckBox { Text = "仅缺等级", AutoSize = true, Anchor = AnchorStyles.Left, Cursor = Cursors.Hand };
@@ -458,7 +459,7 @@ internal sealed class DeskWindow : Form
     readonly PillButton excel = new PillButton("导出 Excel", PillStyle.Success, 36);
     readonly PillButton byForum = new PillButton("按吧汇总", PillStyle.SegmentActive, 30) { Radius = UiTheme.S(7) };
     readonly PillButton byPost = new PillButton("发言明细", PillStyle.SegmentIdle, 30) { Radius = UiTheme.S(7) };
-    readonly Label status = LabelFor("就绪 — 输入贴吧主页或用户名即可开始极速采集", 9.5f, false, UiTheme.InkSoft);
+    readonly Label status = LabelFor("就绪 — 输入贴吧主页、贴吧 ID 或用户名即可开始极速采集", 9.5f, false, UiTheme.InkSoft);
     readonly Label total = Metric(UiTheme.Ink);
     readonly Label forums = Metric(UiTheme.Ink);
     readonly Label found = Metric(UiTheme.Emerald);
@@ -475,6 +476,11 @@ internal sealed class DeskWindow : Form
     List<string[]> filtered = new List<string[]>();
     List<ForumView> visibleGroups = new List<ForumView>();
     bool detail, refreshing, closeAfterCancel, isBusy;
+    ForumSortMode sortMode = ForumSortMode.ByLevel;
+    bool hasSavedForumPos;
+    int savedForumTopRow = -1;
+    string savedForumAnchor;
+    string savedForumSelected;
     int hoverRow = -1;
     int pulsePos = 0;
     Color dotColor = UiTheme.Emerald;
@@ -569,6 +575,7 @@ internal sealed class DeskWindow : Form
         Icon = UiTheme.BuildAppIcon();
         AutoScaleMode = AutoScaleMode.None;
         StartPosition = FormStartPosition.CenterScreen;
+        KeyPreview = true;
 
         var work = Screen.PrimaryScreen.WorkingArea;
         int initW = Math.Min(UiTheme.S(1100), Math.Max(UiTheme.S(860), work.Width - UiTheme.S(48)));
@@ -770,7 +777,7 @@ internal sealed class DeskWindow : Form
             using (var pen = new Pen(UiTheme.Border, 1f))
                 e.Graphics.DrawLine(pen, 0, toolbarWrap.Height - 1, toolbarWrap.Width, toolbarWrap.Height - 1);
         };
-        var bar = MakeLayout(5, 0, 100, 0, 0, 0);
+        var bar = MakeLayout(6, 0, 100, 0, 0, 0, 0);
 
         // Segmented tab track (dynamically measured for crisp fit at any DPI)
         byForum.Padding = UiTheme.Pad(12, 0, 12, 0);
@@ -809,9 +816,40 @@ internal sealed class DeskWindow : Form
         search.AccessibleName = "搜索结果";
         bar.Controls.Add(searchWrap, 1, 0);
 
+        // Sort mode dropdown (controls both forum summary and Excel export order)
+        var sortWrap = new Panel {
+            Width = UiTheme.S(126), Height = UiTheme.S(36),
+            Anchor = AnchorStyles.Left, Margin = UiTheme.Pad(0, 0, 10, 0), BackColor = UiTheme.Surface
+        };
+        sortWrap.Paint += (s, e) => {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            e.Graphics.Clear(UiTheme.Surface);
+            using (var path = UiTheme.RoundRect(new RectangleF(0.5f, 0.5f, sortWrap.Width - 1.5f, sortWrap.Height - 1.5f), UiTheme.Sf(8f))) {
+                using (var fill = new SolidBrush(UiTheme.Surface)) e.Graphics.FillPath(fill, path);
+                using (var pen = new Pen(UiTheme.BorderStrong, 1f)) e.Graphics.DrawPath(pen, path);
+            }
+        };
+        sortBox.Font = UiTheme.Face(9.2f, false);
+        sortBox.BackColor = UiTheme.Surface;
+        sortBox.ForeColor = UiTheme.Ink;
+        sortBox.AccessibleName = "排序方式";
+        sortBox.Items.Add("按吧等级排序");
+        sortBox.Items.Add("按发言数排序");
+        sortBox.SelectedIndex = 0;
+        Action layoutSortCombo = () => {
+            int ch = sortBox.Height;
+            int y = Math.Max(UiTheme.S(2), (sortWrap.Height - ch) / 2);
+            int padX = UiTheme.S(6);
+            sortBox.SetBounds(padX, y, Math.Max(UiTheme.S(40), sortWrap.Width - padX * 2), ch);
+        };
+        sortWrap.Controls.Add(sortBox);
+        sortWrap.Resize += (s, e) => layoutSortCombo();
+        layoutSortCombo();
+        bar.Controls.Add(sortWrap, 2, 0);
+
         // Forum filter dropdown inside sleek rounded frame (vertically centered at any DPI)
         var comboWrap = new Panel {
-            Width = UiTheme.S(168), Height = UiTheme.S(36),
+            Width = UiTheme.S(152), Height = UiTheme.S(36),
             Anchor = AnchorStyles.Left, Margin = UiTheme.Pad(0, 0, 10, 0), BackColor = UiTheme.Surface
         };
         comboWrap.Paint += (s, e) => {
@@ -835,17 +873,17 @@ internal sealed class DeskWindow : Form
         comboWrap.Controls.Add(forum);
         comboWrap.Resize += (s, e) => layoutCombo();
         layoutCombo();
-        bar.Controls.Add(comboWrap, 2, 0);
+        bar.Controls.Add(comboWrap, 3, 0);
 
         onlyMissing.Font = UiTheme.Face(9f, false);
         onlyMissing.ForeColor = UiTheme.InkSoft;
         onlyMissing.BackColor = UiTheme.Surface;
         onlyMissing.Margin = UiTheme.Pad(2, 0, 12, 0);
-        bar.Controls.Add(onlyMissing, 3, 0);
+        bar.Controls.Add(onlyMissing, 4, 0);
 
         excel.Anchor = AnchorStyles.Left;
         excel.FitWidth(104);
-        bar.Controls.Add(excel, 4, 0);
+        bar.Controls.Add(excel, 5, 0);
 
         toolbarWrap.Controls.Add(bar);
         dataLayout.Controls.Add(toolbarWrap, 0, 0);
@@ -924,7 +962,7 @@ internal sealed class DeskWindow : Form
         status.AutoSize = false;
         status.AutoEllipsis = true;
         status.TextAlign = ContentAlignment.MiddleLeft;
-        var shortcutHint = LabelFor("双击行查看详情 · Enter 打开", 8.5f, false, UiTheme.Faint);
+        var shortcutHint = LabelFor("双击行查看详情 · Enter 打开 · Esc 返回按吧汇总", 8.5f, false, UiTheme.Faint);
         shortcutHint.Anchor = AnchorStyles.Right;
 
         footInner.Controls.Add(statusDot, 0, 0);
@@ -941,13 +979,47 @@ internal sealed class DeskWindow : Form
         stop.Click += (s, e) => { if (active != null) { active.Cancel(); SetStatus("正在保存已取得的记录…", UiTheme.Amber); } };
         enrich.Click += async (s, e) => await Recheck();
         excel.Click += (s, e) => ExportWorkbook();
-        byForum.Click += (s, e) => Switch(false);
-        byPost.Click += (s, e) => Switch(true);
+        byForum.Click += (s, e) => ReturnToAllForums();
+        byPost.Click += (s, e) => {
+            if (!detail) SaveForumScroll(-1);
+            Switch(true);
+        };
+        sortBox.SelectedIndexChanged += (s, e) => {
+            if (refreshing) return;
+            var next = sortBox.SelectedIndex == 1 ? ForumSortMode.ByCount : ForumSortMode.ByLevel;
+            if (next != sortMode) ApplySortMode(next);
+        };
         search.TextChanged += (s, e) => { if (!refreshing) RefreshTable(); };
-        forum.SelectedIndexChanged += (s, e) => { if (!refreshing) RefreshTable(); };
+        forum.SelectedIndexChanged += (s, e) => {
+            if (refreshing) return;
+            if (!detail && forum.SelectedIndex == 0 && hasSavedForumPos) {
+                ReturnToAllForums();
+                return;
+            }
+            RefreshTable();
+        };
         onlyMissing.CheckedChanged += (s, e) => { if (!refreshing) RefreshTable(); };
         table.CellValueNeeded += CellValue;
         table.CellPainting += PaintCell;
+        table.ColumnHeaderMouseClick += (s, e) => {
+            if (detail) return;
+            if (e.ColumnIndex == 1) ApplySortMode(ForumSortMode.ByCount);
+            else if (e.ColumnIndex == 4) ApplySortMode(ForumSortMode.ByLevel);
+        };
+        KeyDown += (s, e) => {
+            if (e.KeyCode == Keys.Escape && (detail || forum.SelectedIndex > 0)) {
+                if (search.Focused && search.Text.Length > 0) {
+                    search.Clear();
+                    e.Handled = true;
+                    return;
+                }
+                if (!target.Focused) {
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                    ReturnToAllForums();
+                }
+            }
+        };
         table.CellMouseEnter += (s, e) => {
             if (e.RowIndex != hoverRow) {
                 int prev = hoverRow; hoverRow = e.RowIndex;
@@ -977,6 +1049,7 @@ internal sealed class DeskWindow : Form
         };
         HandleCreated += (s, e) => ApplyModernCaption();
         Shown += (s, e) => {
+            layoutSortCombo();
             layoutCombo();
             Cue(target, "粘贴个人主页链接、贴吧 ID（数字）或输入百度用户名");
             Cue(search, "搜索吧名、帖子标题或发言内容");
@@ -1005,6 +1078,65 @@ internal sealed class DeskWindow : Form
         busyRail.Invalidate();
     }
 
+    void SaveForumScroll(int selectedIndex)
+    {
+        if (detail || forum.SelectedIndex > 0 || !String.IsNullOrWhiteSpace(search.Text)) return;
+        int topRow = -1;
+        try {
+            if (table.RowCount > 0) topRow = table.FirstDisplayedScrollingRowIndex;
+        } catch {}
+        savedForumTopRow = topRow;
+        savedForumAnchor = (topRow >= 0 && topRow < visibleGroups.Count) ? visibleGroups[topRow].Name : null;
+        int selIdx = selectedIndex >= 0 ? selectedIndex : (table.CurrentRow != null ? table.CurrentRow.Index : -1);
+        savedForumSelected = (selIdx >= 0 && selIdx < visibleGroups.Count) ? visibleGroups[selIdx].Name : null;
+        hasSavedForumPos = true;
+    }
+
+    void ApplySortMode(ForumSortMode next)
+    {
+        sortMode = next;
+        int wantIdx = next == ForumSortMode.ByCount ? 1 : 0;
+        if (sortBox.SelectedIndex != wantIdx) {
+            refreshing = true;
+            sortBox.SelectedIndex = wantIdx;
+            refreshing = false;
+        }
+        UpdateData();
+        if (!detail) UpdateForumColumnHeaders();
+        SetStatus("已切换为" + (sortMode == ForumSortMode.ByCount ? "「按发言数排序」" : "「按吧等级排序」") + "（导出 Excel 同步按此排序）", UiTheme.Brand);
+    }
+
+    void UpdateForumColumnHeaders()
+    {
+        if (detail || table.Columns.Count < 6) return;
+        table.Columns[1].HeaderText = sortMode == ForumSortMode.ByCount ? "回复数 ▼" : "回复数";
+        table.Columns[4].HeaderText = sortMode == ForumSortMode.ByLevel ? "观测到的等级 ▼" : "观测到的等级";
+    }
+
+    void ReturnToAllForums()
+    {
+        bool needsRestore = detail || forum.SelectedIndex > 0 || !String.IsNullOrWhiteSpace(search.Text);
+        if (!needsRestore) return;
+        ResetFilters();
+        Switch(false);
+        if (hasSavedForumPos && table.RowCount > 0) {
+            int anchorIdx = savedForumAnchor != null ? visibleGroups.FindIndex(g => g.Name == savedForumAnchor) : -1;
+            int selIdx = savedForumSelected != null ? visibleGroups.FindIndex(g => g.Name == savedForumSelected) : -1;
+            int topIdx = anchorIdx >= 0 ? anchorIdx : savedForumTopRow;
+            if (topIdx < 0 || topIdx >= table.RowCount) topIdx = selIdx >= 0 ? selIdx : 0;
+            try {
+                if (selIdx >= 0 && selIdx < table.RowCount && table.Columns.Count > 0) {
+                    table.ClearSelection();
+                    table.CurrentCell = table.Rows[selIdx].Cells[0];
+                    table.Rows[selIdx].Selected = true;
+                }
+                if (topIdx >= 0 && topIdx < table.RowCount) {
+                    table.FirstDisplayedScrollingRowIndex = topIdx;
+                }
+            } catch {}
+        }
+    }
+
     void Switch(bool posts)
     {
         detail = posts;
@@ -1016,7 +1148,13 @@ internal sealed class DeskWindow : Form
         table.Columns.Clear();
         var titles = detail
             ? new[] { "贴吧", "发言时间", "等级", "发言内容", "核验说明" }
-            : new[] { "贴吧", "回复数", "有等级", "缺等级", "观测到的等级", "最近发言" };
+            : new[] {
+                "贴吧",
+                sortMode == ForumSortMode.ByCount ? "回复数 ▼" : "回复数",
+                "有等级", "缺等级",
+                sortMode == ForumSortMode.ByLevel ? "观测到的等级 ▼" : "观测到的等级",
+                "最近发言"
+            };
         var weights = detail ? new[] { 16, 17, 9, 38, 20 } : new[] { 26, 11, 11, 11, 18, 23 };
         for (int i = 0; i < titles.Length; i++) {
             var col = new DataGridViewTextBoxColumn {
@@ -1034,6 +1172,9 @@ internal sealed class DeskWindow : Form
             table.Columns.Add(col);
         }
         RefreshTable();
+        if (detail && table.RowCount > 0) {
+            try { table.FirstDisplayedScrollingRowIndex = 0; } catch {}
+        }
     }
 
     void PaintCell(object sender, DataGridViewCellPaintingEventArgs e)
@@ -1107,7 +1248,7 @@ internal sealed class DeskWindow : Form
 
     void UpdateData()
     {
-        groups = Reports.Groups(data);
+        groups = Reports.Groups(data, sortMode);
         int graded = groups.Sum(g => g.Graded);
         int missCount = data.Count - graded;
         total.Text = data.Count.ToString("N0");
@@ -1179,6 +1320,7 @@ internal sealed class DeskWindow : Form
         if (index < 0) return;
         if (!detail) {
             if (index >= visibleGroups.Count) return;
+            SaveForumScroll(index);
             string name = visibleGroups[index].Name;
             string targetItem = name == "" ? MissingForumLabel : name;
             refreshing = true;
@@ -1361,6 +1503,7 @@ internal sealed class DeskWindow : Form
         data.Clear();
         data.AddRange(loaded);
         fileLabel = Path.GetFileNameWithoutExtension(path);
+        hasSavedForumPos = false;
         ResetFilters();
         UpdateData();
         Switch(false);
@@ -1386,11 +1529,12 @@ internal sealed class DeskWindow : Form
 
     void ExportWorkbook()
     {
-        using (var dlg = new SaveFileDialog { Filter = "Excel 工作簿 (*.xlsx)|*.xlsx", FileName = (fileLabel == "" ? "贴吧回复统计" : fileLabel) + "_工作簿.xlsx" }) {
+        string sortSuffix = sortMode == ForumSortMode.ByCount ? "按发言数" : "按吧等级";
+        using (var dlg = new SaveFileDialog { Filter = "Excel 工作簿 (*.xlsx)|*.xlsx", FileName = (fileLabel == "" ? "贴吧回复统计" : fileLabel) + "_工作簿_" + sortSuffix + ".xlsx" }) {
             if (dlg.ShowDialog(this) != DialogResult.OK) return;
             try {
-                WorkbookReport.Save(dlg.FileName, data);
-                SetStatus("已导出 " + data.Count + " 条回复至 " + dlg.FileName, UiTheme.Emerald);
+                WorkbookReport.Save(dlg.FileName, data, sortMode);
+                SetStatus("已导出 " + data.Count + " 条回复（" + sortSuffix + "排序）至 " + dlg.FileName, UiTheme.Emerald);
             } catch (Exception ex) {
                 SetStatus("导出失败。" + ex.Message, UiTheme.Rose);
             }
@@ -1422,6 +1566,7 @@ internal sealed class DeskWindow : Form
                     Task pendingSave = Task.FromResult(0);
                     data.Clear();
                     fileLabel = Path.GetFileNameWithoutExtension(path);
+                    hasSavedForumPos = false;
                     ResetFilters();
                     UpdateData();
                     Switch(false);

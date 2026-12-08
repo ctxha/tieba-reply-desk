@@ -10,21 +10,37 @@ using System.Xml;
 using System.Xml.Linq;
 using Microsoft.VisualBasic.FileIO;
 
+internal enum ForumSortMode { ByLevel, ByCount }
+
 internal sealed class ForumView {
     public string Name;
     public List<string[]> Replies;
     public int Graded;
+    public int MaxLevel;
     public string Levels;
     public string Latest;
 }
 internal static class Reports {
     public static bool HasGrade(string[] r) { int n; return int.TryParse(r[8],out n) && n>0; }
-    public static List<ForumView> Groups(IEnumerable<string[]> data) {
-        return data.GroupBy(r=>r[4].Trim()).Select(g=>new ForumView {
-            Name=g.Key, Replies=g.OrderByDescending(r=>r[2],StringComparer.Ordinal).ThenBy(r=>r[0]).ToList(),
-            Graded=g.Count(HasGrade), Latest=g.Max(r=>r[2]),
-            Levels=String.Join("、",g.Where(HasGrade).Select(r=>int.Parse(r[8])).Distinct().OrderBy(n=>n))
-        }).OrderByDescending(g=>g.Replies.Count).ThenBy(g=>g.Name,StringComparer.Ordinal).ToList();
+    public static List<ForumView> Groups(IEnumerable<string[]> data, ForumSortMode sort = ForumSortMode.ByLevel) {
+        var list = data.GroupBy(r=>r[4].Trim()).Select(g=>{
+            var grades = g.Where(HasGrade).Select(r=>int.Parse(r[8], CultureInfo.InvariantCulture)).Distinct().OrderBy(n=>n).ToList();
+            return new ForumView {
+                Name=g.Key, Replies=g.OrderByDescending(r=>r[2],StringComparer.Ordinal).ThenBy(r=>r[0]).ToList(),
+                Graded=g.Count(HasGrade), MaxLevel=grades.Count>0?grades[grades.Count-1]:0,
+                Latest=g.Max(r=>r[2]), Levels=String.Join("、",grades)
+            };
+        });
+        if (sort == ForumSortMode.ByCount) {
+            return list.OrderByDescending(g=>g.Replies.Count)
+                .ThenByDescending(g=>g.MaxLevel)
+                .ThenByDescending(g=>g.Latest,StringComparer.Ordinal)
+                .ThenBy(g=>g.Name,StringComparer.Ordinal).ToList();
+        }
+        return list.OrderByDescending(g=>g.MaxLevel)
+            .ThenByDescending(g=>g.Replies.Count)
+            .ThenByDescending(g=>g.Latest,StringComparer.Ordinal)
+            .ThenBy(g=>g.Name,StringComparer.Ordinal).ToList();
     }
     public static List<string[]> Read(string path) {
         using(var p=new TextFieldParser(path,Encoding.UTF8,true)) {
@@ -97,23 +113,23 @@ internal static class WorkbookReport {
         return new XElement(X+"c",new XAttribute("r",address),new XAttribute("s",style),
             new XElement(X+"f",formula),new XElement(X+"v",value));
     }
-    public static void Save(string path,List<string[]> rows) {
+    public static void Save(string path,List<string[]> rows,ForumSortMode sort = ForumSortMode.ByLevel) {
         if(rows.Count>1048571) throw new InvalidDataException("数据超过单个 Excel 工作表的行数上限。");
-        var groups=Reports.Groups(rows);
+        var groups=Reports.Groups(rows, sort);
         string tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
         try {
             using(var template=Assembly.GetExecutingAssembly().GetManifestResourceStream("DeskTemplate.xlsx"))
             using(var f=new FileStream(tmp,FileMode.CreateNew)) {
                 template.CopyTo(f);
                 using(var zip=new ZipArchive(f,ZipArchiveMode.Update,true)){
-                    Sheet(zip,1,groups,rows.Count);
-                    Sheet(zip,2,groups,rows.Count);
+                    Sheet(zip,1,groups,rows.Count,sort);
+                    Sheet(zip,2,groups,rows.Count,sort);
                 }
             }
             if(File.Exists(path)) File.Replace(tmp,path,null); else File.Move(tmp,path);
         } finally { if(File.Exists(tmp)) File.Delete(tmp); }
     }
-    static void Sheet(ZipArchive zip,int sheet,List<ForumView> groups,int count) {
+    static void Sheet(ZipArchive zip,int sheet,List<ForumView> groups,int count,ForumSortMode sort) {
         string path="xl/worksheets/sheet"+sheet+".xml"; XDocument doc;
         using(var stream=zip.GetEntry(path).Open()) doc=XDocument.Load(stream);
         var root=doc.Root; var body=root.Element(X+"sheetData"); bool detail=sheet==2;
@@ -123,10 +139,11 @@ internal static class WorkbookReport {
         int rowNum=6;
         var hyperlinks=new XElement(X+"hyperlinks"); var relationships=new XElement(Rel+"Relationships");
         int nGrade=groups.Sum(g=>g.Graded);
+        string sortLabel=sort==ForumSortMode.ByCount?"按发言数排序":"按吧等级排序";
         var subtitle=body.Elements(X+"row").First(r=>(int)r.Attribute("r")==3).Elements(X+"c").First();
         subtitle.ReplaceWith(Cell("B3",(string)subtitle.Attribute("s")??"0",detail?
-            "发言明细   /   按列筛选可查看单个吧或缺失等级的回复":
-            String.Format("按吧汇总   /   {0} 条回复     {1} 个吧     {2} 条有等级",count,groups.Count(g=>g.Name!=""),nGrade)));
+            "发言明细（"+sortLabel+"）   /   按列筛选可查看单个吧或缺失等级的回复":
+            String.Format("按吧汇总（{0}）   /   {1} 条回复     {2} 个吧     {3} 条有等级",sortLabel,count,groups.Count(g=>g.Name!=""),nGrade)));
         foreach(var group in groups) {
             if(!detail) {
                 var st=styles[(rowNum-6)%2];
