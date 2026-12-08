@@ -79,7 +79,7 @@ class CoreTests {
             ReplyRecord("7", "楼层回复", "2026-12-01 10:00:00", "作者", "十四级贴吧", "t", "c", "https://tieba.baidu.com/p/4?pid=7#7", "14", "ok", "2026-12-01 11:00:00"),
             ReplyRecord("8", "楼层回复", "2026-12-04 10:00:00", "作者", "无等级单贴吧", "t", "c", "https://tieba.baidu.com/p/5?pid=8#8", "", "缺失", "2026-12-04 11:00:00")
         )
-        val groups = Reports.groups(records)
+        val groups = Reports.groups(records, ForumSortMode.BY_LEVEL)
         assertEquals(
             listOf("十四级贴吧", "九级贴吧A", "九级贴吧B", "无等级多贴吧", "无等级单贴吧"),
             groups.map { it.name }
@@ -87,6 +87,12 @@ class CoreTests {
         assertEquals(14, groups[0].maxLevel)
         assertEquals(9, groups[1].maxLevel)
         assertEquals(0, groups[3].maxLevel)
+
+        val byCount = Reports.groups(records, ForumSortMode.BY_COUNT)
+        assertEquals(
+            listOf("无等级多贴吧", "九级贴吧A", "十四级贴吧", "九级贴吧B", "无等级单贴吧"),
+            byCount.map { it.name }
+        )
     }
 
     @Test
@@ -102,21 +108,35 @@ class CoreTests {
         val template = File("src/main/assets/desk-template.xlsx")
         assertTrue("Template must exist", template.exists())
         val records = listOf(
-            ReplyRecord("101", "楼层回复", "2026-12-05 10:00:00", "作者1", "图拉丁", "标题1", "测试正文", "https://tieba.baidu.com/p/9982228354?pid=101#101", "11", "公开原帖作者等级", "2026-12-05 11:00:00")
+            ReplyRecord("101", "楼层回复", "2026-12-05 10:00:00", "作者1", "多贴低级吧", "标题1", "测试正文1", "https://tieba.baidu.com/p/9982228354?pid=101#101", "4", "公开原帖作者等级", "2026-12-05 11:00:00"),
+            ReplyRecord("102", "楼层回复", "2026-12-05 10:01:00", "作者1", "多贴低级吧", "标题2", "测试正文2", "https://tieba.baidu.com/p/9982228354?pid=102#102", "4", "公开原帖作者等级", "2026-12-05 11:00:00"),
+            ReplyRecord("103", "楼层回复", "2026-12-05 10:02:00", "作者1", "高级单贴吧", "标题3", "测试正文3", "https://tieba.baidu.com/p/9982228354?pid=103#103", "13", "公开原帖作者等级", "2026-12-05 11:00:00")
         )
-        val out = ByteArrayOutputStream()
-        template.inputStream().use { WorkbookReport.save(it, records, out) }
-        val names = HashSet<String>()
-        ZipInputStream(ByteArrayInputStream(out.toByteArray())).use { zis ->
-            while (true) {
-                val e = zis.nextEntry ?: break
-                names.add(e.name)
-                zis.closeEntry()
+        fun readSheet1(mode: ForumSortMode): Pair<Set<String>, String> {
+            val out = ByteArrayOutputStream()
+            template.inputStream().use { WorkbookReport.save(it, records, out, mode) }
+            val names = HashSet<String>()
+            var sheet1 = ""
+            ZipInputStream(ByteArrayInputStream(out.toByteArray())).use { zis ->
+                while (true) {
+                    val e = zis.nextEntry ?: break
+                    names.add(e.name)
+                    if (e.name == "xl/worksheets/sheet1.xml") {
+                        sheet1 = String(zis.readBytes(), Charsets.UTF_8)
+                    }
+                    zis.closeEntry()
+                }
             }
+            return names to sheet1
         }
+        val (names, byLevelXml) = readSheet1(ForumSortMode.BY_LEVEL)
         assertTrue(names.contains("xl/worksheets/sheet1.xml"))
         assertTrue(names.contains("xl/worksheets/sheet2.xml"))
         assertTrue(names.contains("xl/worksheets/_rels/sheet2.xml.rels"))
+        assertTrue(byLevelXml.indexOf("高级单贴吧") < byLevelXml.indexOf("多贴低级吧"))
+
+        val (_, byCountXml) = readSheet1(ForumSortMode.BY_COUNT)
+        assertTrue(byCountXml.indexOf("多贴低级吧") < byCountXml.indexOf("高级单贴吧"))
     }
 
     @Test

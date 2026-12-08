@@ -107,6 +107,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tiebadesk.android.core.ForumGroup
+import com.tiebadesk.android.core.ForumSortMode
 import com.tiebadesk.android.core.ReplyRecord
 import com.tiebadesk.android.core.Reports
 import com.tiebadesk.android.core.WorkbookReport
@@ -278,16 +279,18 @@ fun TiebaDeskApp(vm: DeskViewModel = viewModel()) {
 
     fun shareFile(asExcel: Boolean) {
         val snapshot = state.records
+        val sortMode = state.sortMode
         if (snapshot.isEmpty()) return
         scope.launch {
             try {
                 val outFile = withContext(Dispatchers.IO) {
                     val dir = File(context.cacheDir, "exports").apply { mkdirs() }
                     val ext = if (asExcel) "xlsx" else "csv"
-                    val file = File(dir, "${state.fileLabel}_工作簿.$ext")
+                    val namePart = if (asExcel) "${state.fileLabel}_工作簿_${sortMode.shortLabel}" else "${state.fileLabel}_明细"
+                    val file = File(dir, "$namePart.$ext")
                     if (asExcel) {
                         context.assets.open("desk-template.xlsx").use { tpl ->
-                            FileOutputStream(file).use { out -> WorkbookReport.save(tpl, snapshot, out) }
+                            FileOutputStream(file).use { out -> WorkbookReport.save(tpl, snapshot, out, sortMode) }
                         }
                     } else {
                         FileOutputStream(file).use { out -> Reports.writeDetailCsv(snapshot, out, true) }
@@ -318,6 +321,7 @@ fun TiebaDeskApp(vm: DeskViewModel = viewModel()) {
             HeaderBar(
                 isBusy = state.isBusy,
                 hasData = state.records.isNotEmpty(),
+                sortMode = state.sortMode,
                 showExportMenu = showExportMenu,
                 onToggleExportMenu = { showExportMenu = it },
                 onShowNotice = { showNoticeDialog = true },
@@ -325,7 +329,7 @@ fun TiebaDeskApp(vm: DeskViewModel = viewModel()) {
                 onRecheck = { vm.recheckGrades() },
                 onExportExcel = {
                     showExportMenu = false
-                    saveExcelLauncher.launch("${state.fileLabel}_工作簿.xlsx")
+                    saveExcelLauncher.launch("${state.fileLabel}_工作簿_${state.sortMode.shortLabel}.xlsx")
                 },
                 onExportCsv = {
                     showExportMenu = false
@@ -395,6 +399,7 @@ fun TiebaDeskApp(vm: DeskViewModel = viewModel()) {
                         }
                     },
                     onReturnToAllForums = ::returnToAllForums,
+                    onSortModeChange = vm::setSortMode,
                     onSearchChange = vm::setSearchQuery,
                     onForumSelect = { forumName ->
                         if (forumName == null && state.tab == ViewTab.FORUMS && state.selectedForum != null) {
@@ -490,6 +495,7 @@ fun TiebaDeskApp(vm: DeskViewModel = viewModel()) {
 private fun HeaderBar(
     isBusy: Boolean,
     hasData: Boolean,
+    sortMode: ForumSortMode,
     showExportMenu: Boolean,
     onToggleExportMenu: (Boolean) -> Unit,
     onShowNotice: () -> Unit,
@@ -580,7 +586,7 @@ private fun HeaderBar(
                         onDismissRequest = { onToggleExportMenu(false) }
                     ) {
                         DropdownMenuItem(
-                            text = { Text("导出 Excel 工作簿 (.xlsx)") },
+                            text = { Text("导出 Excel 工作簿（${sortMode.shortLabel}）") },
                             leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null, tint = NeonColors.Emerald) },
                             onClick = onExportExcel
                         )
@@ -591,7 +597,7 @@ private fun HeaderBar(
                         )
                         HorizontalDivider()
                         DropdownMenuItem(
-                            text = { Text("分享 Excel 到其他应用") },
+                            text = { Text("分享 Excel（${sortMode.shortLabel}）") },
                             leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null, tint = NeonColors.Emerald) },
                             onClick = onShareExcel
                         )
@@ -865,6 +871,7 @@ private fun FilterControlsCard(
     state: DeskUiState,
     onTabChange: (ViewTab) -> Unit,
     onReturnToAllForums: () -> Unit,
+    onSortModeChange: (ForumSortMode) -> Unit,
     onSearchChange: (String) -> Unit,
     onForumSelect: (String?) -> Unit,
     onOnlyMissingToggle: (Boolean) -> Unit
@@ -970,6 +977,31 @@ private fun FilterControlsCard(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            // Sort mode switcher (controls both forum summary and Excel export order)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "排序与 Excel 排列",
+                    fontSize = 12.sp,
+                    color = NeonColors.Muted
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SortModePill(
+                        text = ForumSortMode.BY_LEVEL.shortLabel,
+                        selected = state.sortMode == ForumSortMode.BY_LEVEL,
+                        onClick = { onSortModeChange(ForumSortMode.BY_LEVEL) }
+                    )
+                    SortModePill(
+                        text = ForumSortMode.BY_COUNT.shortLabel,
+                        selected = state.sortMode == ForumSortMode.BY_COUNT,
+                        onClick = { onSortModeChange(ForumSortMode.BY_COUNT) }
+                    )
+                }
+            }
+
             // Horizontal filter chips (onlyMissing + top forums)
             if (state.groups.isNotEmpty()) {
                 val chipGroups = remember(state.groups, state.selectedForum) {
@@ -1024,6 +1056,28 @@ private fun FilterControlsCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SortModePill(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.clickable(onClick = onClick),
+        shape = RoundedCornerShape(999.dp),
+        color = if (selected) NeonColors.BrandTint else NeonColors.SurfaceAlt,
+        border = BorderStroke(1.dp, if (selected) NeonColors.BrandBorder else NeonColors.Border)
+    ) {
+        Text(
+            text = text,
+            fontSize = 11.5.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) NeonColors.Brand else NeonColors.Muted,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        )
     }
 }
 

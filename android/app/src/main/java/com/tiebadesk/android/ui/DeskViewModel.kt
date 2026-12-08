@@ -3,6 +3,7 @@ package com.tiebadesk.android.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tiebadesk.android.core.ForumGroup
+import com.tiebadesk.android.core.ForumSortMode
 import com.tiebadesk.android.core.PublicGrades
 import com.tiebadesk.android.core.ReplyRecord
 import com.tiebadesk.android.core.Reports
@@ -34,6 +35,7 @@ data class DeskUiState(
     val records: List<ReplyRecord> = emptyList(),
     val groups: List<ForumGroup> = emptyList(),
     val tab: ViewTab = ViewTab.FORUMS,
+    val sortMode: ForumSortMode = ForumSortMode.BY_LEVEL,
     val searchQuery: String = "",
     val selectedForum: String? = null, // null = all, "" = missing forum
     val onlyMissing: Boolean = false,
@@ -93,6 +95,17 @@ class DeskViewModel : ViewModel() {
 
     fun setTab(tab: ViewTab) {
         _state.update { it.copy(tab = tab) }
+    }
+
+    fun setSortMode(mode: ForumSortMode) {
+        _state.update {
+            if (it.sortMode == mode) it
+            else it.copy(
+                sortMode = mode,
+                groups = Reports.groups(it.records, mode),
+                statusText = "已切换为「${mode.label}」（导出 Excel 同步按此排序）"
+            )
+        }
     }
 
     fun setSearchQuery(query: String) {
@@ -210,7 +223,7 @@ class DeskViewModel : ViewModel() {
                     if (finalBatch.isNotEmpty()) {
                         collected.addAll(finalBatch)
                         val snapshot = collected.toList()
-                        val grouped = Reports.groups(snapshot)
+                        val grouped = Reports.groups(snapshot, _state.value.sortMode)
                         _state.update {
                             it.copy(
                                 records = snapshot,
@@ -231,7 +244,7 @@ class DeskViewModel : ViewModel() {
                     it.copy(
                         isBusy = false,
                         records = finalList,
-                        groups = Reports.groups(finalList),
+                        groups = Reports.groups(finalList, it.sortMode),
                         statusText = "采集完成，共 ${finalList.size} 条回复，可右上角导出 Excel 或 CSV",
                         statusTone = StatusTone.SUCCESS
                     )
@@ -242,7 +255,7 @@ class DeskViewModel : ViewModel() {
                     it.copy(
                         isBusy = false,
                         records = partial,
-                        groups = Reports.groups(partial),
+                        groups = Reports.groups(partial, it.sortMode),
                         statusText = "已停止采集，保留 ${partial.size} 条记录可供查看和导出",
                         statusTone = StatusTone.WARN
                     )
@@ -253,7 +266,7 @@ class DeskViewModel : ViewModel() {
                     it.copy(
                         isBusy = false,
                         records = partial,
-                        groups = Reports.groups(partial),
+                        groups = Reports.groups(partial, it.sortMode),
                         statusText = "采集未完成：${e.message ?: "未知错误"}",
                         statusTone = StatusTone.ERROR
                     )
@@ -292,7 +305,7 @@ class DeskViewModel : ViewModel() {
                         working[start + i] = updatedSlice[i]
                     }
                     val snap = working.toList()
-                    _state.update { it.copy(records = snap, groups = Reports.groups(snap)) }
+                    _state.update { it.copy(records = snap, groups = Reports.groups(snap, it.sortMode)) }
                     start = end
                 }
                 val doneList = working.toList()
@@ -300,7 +313,7 @@ class DeskViewModel : ViewModel() {
                     it.copy(
                         isBusy = false,
                         records = doneList,
-                        groups = Reports.groups(doneList),
+                        groups = Reports.groups(doneList, it.sortMode),
                         statusText = "补查完成，现有 ${doneList.count { r -> r.hasGrade }}/${doneList.size} 条包含有效吧等级",
                         statusTone = StatusTone.SUCCESS
                     )
@@ -311,7 +324,7 @@ class DeskViewModel : ViewModel() {
                     it.copy(
                         isBusy = false,
                         records = snap,
-                        groups = Reports.groups(snap),
+                        groups = Reports.groups(snap, it.sortMode),
                         statusText = "已停止补查，已核验结果已保留",
                         statusTone = StatusTone.WARN
                     )
@@ -322,7 +335,7 @@ class DeskViewModel : ViewModel() {
                     it.copy(
                         isBusy = false,
                         records = snap,
-                        groups = Reports.groups(snap),
+                        groups = Reports.groups(snap, it.sortMode),
                         statusText = "补查未完成：${e.message ?: "未知错误"}",
                         statusTone = StatusTone.ERROR
                     )
@@ -345,7 +358,7 @@ class DeskViewModel : ViewModel() {
                     it.copy(
                         isBusy = false,
                         records = loaded,
-                        groups = Reports.groups(loaded),
+                        groups = Reports.groups(loaded, it.sortMode),
                         fileLabel = baseName,
                         currentPortrait = null,
                         searchQuery = "",
@@ -393,17 +406,18 @@ class DeskViewModel : ViewModel() {
         onDone: (String) -> Unit = {}
     ) {
         val snapshot = _state.value.records
+        val sortMode = _state.value.sortMode
         if (snapshot.isEmpty()) return
         viewModelScope.launch {
-            _state.update { it.copy(statusText = "正在生成 Excel 工作簿…", statusTone = StatusTone.BUSY) }
+            _state.update { it.copy(statusText = "正在生成 Excel 工作簿（${sortMode.shortLabel}）…", statusTone = StatusTone.BUSY) }
             try {
                 withContext(Dispatchers.IO) {
                     val out = outputProvider() ?: throw IllegalStateException("无法写入目标文件。")
                     templateProvider().use { tpl ->
-                        out.use { WorkbookReport.save(tpl, snapshot, it) }
+                        out.use { WorkbookReport.save(tpl, snapshot, it, sortMode) }
                     }
                 }
-                val msg = "已导出 ${snapshot.size} 条回复至 Excel 工作簿"
+                val msg = "已导出 ${snapshot.size} 条回复至 Excel（${sortMode.label}）"
                 _state.update { it.copy(statusText = msg, statusTone = StatusTone.SUCCESS) }
                 onDone(msg)
             } catch (e: Exception) {

@@ -35,6 +35,11 @@ data class ReplyRecord(
         get() = forum.trim().ifEmpty { Reports.MISSING_FORUM_LABEL }
 }
 
+enum class ForumSortMode(val label: String, val shortLabel: String) {
+    BY_LEVEL("按吧等级排序", "按吧等级"),
+    BY_COUNT("按发言数排序", "按发言数")
+}
+
 data class ForumGroup(
     val name: String,
     val replies: List<ReplyRecord>,
@@ -59,8 +64,8 @@ object Reports {
         return Instant.ofEpochSecond(seconds).atOffset(BEIJING_OFFSET).format(TIME_FMT)
     }
 
-    fun groups(records: List<ReplyRecord>): List<ForumGroup> {
-        return records
+    fun groups(records: List<ReplyRecord>, sortMode: ForumSortMode = ForumSortMode.BY_LEVEL): List<ForumGroup> {
+        val mapped = records
             .groupBy { it.forum.trim() }
             .map { (forumName, list) ->
                 val sorted = list.sortedWith(
@@ -76,12 +81,20 @@ object Reports {
                     latestTime = sorted.maxOfOrNull { it.time } ?: ""
                 )
             }
-            .sortedWith(
+        return when (sortMode) {
+            ForumSortMode.BY_COUNT -> mapped.sortedWith(
+                compareByDescending<ForumGroup> { it.replies.size }
+                    .thenByDescending { it.maxLevel }
+                    .thenByDescending { it.latestTime }
+                    .thenBy { it.name }
+            )
+            ForumSortMode.BY_LEVEL -> mapped.sortedWith(
                 compareByDescending<ForumGroup> { it.maxLevel }
                     .thenByDescending { it.replies.size }
                     .thenByDescending { it.latestTime }
                     .thenBy { it.name }
             )
+        }
     }
 
     fun isPublicTiebaLink(url: String): Boolean {

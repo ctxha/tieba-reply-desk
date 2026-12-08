@@ -20,11 +20,16 @@ object WorkbookReport {
     private val DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
     private const val OA_EPOCH_OFFSET_DAYS = 25569.0
 
-    fun save(templateStream: InputStream, records: List<ReplyRecord>, output: OutputStream) {
+    fun save(
+        templateStream: InputStream,
+        records: List<ReplyRecord>,
+        output: OutputStream,
+        sortMode: ForumSortMode = ForumSortMode.BY_LEVEL
+    ) {
         if (records.size > 1_048_571) {
             throw IOException("数据超过单个 Excel 工作表的行数上限。")
         }
-        val groups = Reports.groups(records)
+        val groups = Reports.groups(records, sortMode)
         val entries = LinkedHashMap<String, ByteArray>()
         ZipInputStream(templateStream).use { zis ->
             while (true) {
@@ -39,8 +44,8 @@ object WorkbookReport {
         val sheet2Src = entries["xl/worksheets/sheet2.xml"]
             ?: throw IOException("模板缺少 sheet2.xml。")
 
-        val (sheet1Xml, _) = buildSheetXml(sheet1Src, isDetail = false, groups = groups, totalCount = records.size)
-        val (sheet2Xml, sheet2Rels) = buildSheetXml(sheet2Src, isDetail = true, groups = groups, totalCount = records.size)
+        val (sheet1Xml, _) = buildSheetXml(sheet1Src, isDetail = false, groups = groups, totalCount = records.size, sortMode = sortMode)
+        val (sheet2Xml, sheet2Rels) = buildSheetXml(sheet2Src, isDetail = true, groups = groups, totalCount = records.size, sortMode = sortMode)
 
         entries["xl/worksheets/sheet1.xml"] = sheet1Xml.toByteArray(Charsets.UTF_8)
         entries["xl/worksheets/sheet2.xml"] = sheet2Xml.toByteArray(Charsets.UTF_8)
@@ -88,7 +93,8 @@ object WorkbookReport {
         templateBytes: ByteArray,
         isDetail: Boolean,
         groups: List<ForumGroup>,
-        totalCount: Int
+        totalCount: Int,
+        sortMode: ForumSortMode
     ): Pair<String, String?> {
         val raw = String(templateBytes, Charsets.UTF_8)
         val (subtitleStyle, styles) = extractTemplateStyles(templateBytes)
@@ -106,9 +112,9 @@ object WorkbookReport {
         val nGrade = groups.sumOf { it.gradedCount }
         val forumCount = groups.count { it.name.isNotEmpty() }
         val subtitleText = if (isDetail) {
-            "发言明细   /   按列筛选可查看单个吧或缺失等级的回复"
+            "发言明细（${sortMode.label}）   /   按列筛选可查看单个吧或缺失等级的回复"
         } else {
-            "按吧汇总   /   $totalCount 条回复     $forumCount 个吧     $nGrade 条有等级"
+            "按吧汇总（${sortMode.label}）   /   $totalCount 条回复     $forumCount 个吧     $nGrade 条有等级"
         }
 
         val updatedHeader = colsAndHeader.replace(
