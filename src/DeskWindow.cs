@@ -1392,21 +1392,39 @@ internal sealed class DeskWindow : Form
 
             var actions = Flow();
             actions.Anchor = AnchorStyles.Right;
+            string threadUrl = Reports.ThreadUrl(r[7]);
             var copyBtn = new PillButton("复制正文", PillStyle.Secondary, 34);
-            copyBtn.Margin = UiTheme.Pad(0, 8, 10, 0);
-            copyBtn.FitWidth(96);
+            copyBtn.Margin = UiTheme.Pad(0, 8, 8, 0);
+            copyBtn.FitWidth(90);
             copyBtn.Click += (s, e) => {
                 try { Clipboard.SetText(r[6]); copyBtn.Text = "已复制"; } catch {}
             };
-            var linkBtn = new PillButton("打开原帖", PillStyle.Primary, 34);
+            var copyLinkBtn = new PillButton("复制链接", PillStyle.Secondary, 34);
+            copyLinkBtn.Margin = UiTheme.Pad(0, 8, 8, 0);
+            copyLinkBtn.FitWidth(90);
+            copyLinkBtn.Enabled = threadUrl != null;
+            copyLinkBtn.Click += (s, e) => {
+                try { Clipboard.SetText(threadUrl ?? r[7]); copyLinkBtn.Text = "已复制"; } catch {}
+            };
+            var threadBtn = new PillButton("打开主帖", PillStyle.Secondary, 34);
+            threadBtn.Margin = UiTheme.Pad(0, 8, 8, 0);
+            threadBtn.FitWidth(90);
+            threadBtn.Enabled = threadUrl != null;
+            threadBtn.Click += (s, e) => {
+                try { Process.Start(new ProcessStartInfo(threadUrl) { UseShellExecute = true }); }
+                catch (Exception ex) { MessageBox.Show(dlg, ex.Message); }
+            };
+            var linkBtn = new PillButton("定位原楼层", PillStyle.Primary, 34);
             linkBtn.Margin = UiTheme.Pad(0, 8, 0, 0);
-            linkBtn.FitWidth(96);
-            linkBtn.Enabled = Reports.PublicLink(r[7]);
+            linkBtn.FitWidth(104);
+            linkBtn.Enabled = threadUrl != null;
             linkBtn.Click += (s, e) => {
                 try { Process.Start(new ProcessStartInfo(r[7]) { UseShellExecute = true }); }
                 catch (Exception ex) { MessageBox.Show(dlg, ex.Message); }
             };
             actions.Controls.Add(copyBtn);
+            actions.Controls.Add(copyLinkBtn);
+            actions.Controls.Add(threadBtn);
             actions.Controls.Add(linkBtn);
             layout.Controls.Add(actions, 0, 4);
 

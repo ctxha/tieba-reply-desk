@@ -72,9 +72,16 @@ internal static class Reports {
         }
     }
     public static bool PublicLink(string url) {
+        return ThreadUrl(url) != null;
+    }
+    public static string ThreadUrl(string url) {
         Uri u; long n;
-        return Uri.TryCreate(url,UriKind.Absolute,out u) && u.Scheme=="https" && u.Host=="tieba.baidu.com" &&
-            u.IsDefaultPort && u.UserInfo=="" && u.AbsolutePath.StartsWith("/p/") && long.TryParse(u.AbsolutePath.Substring(3),out n) && n>0;
+        if (Uri.TryCreate(url,UriKind.Absolute,out u) && u.Scheme=="https" && u.Host=="tieba.baidu.com" &&
+            u.IsDefaultPort && u.UserInfo=="" && u.AbsolutePath.StartsWith("/p/") &&
+            long.TryParse(u.AbsolutePath.Substring(3), NumberStyles.None, CultureInfo.InvariantCulture, out n) && n>0) {
+            return "https://tieba.baidu.com/p/" + n.ToString(CultureInfo.InvariantCulture);
+        }
+        return null;
     }
 }
 internal static class WorkbookReport {

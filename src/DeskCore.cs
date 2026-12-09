@@ -296,7 +296,9 @@ internal static class Feed
                         parts.Add(new Map { { "type", abType.ToString(CultureInfo.InvariantCulture) }, { "text", !String.IsNullOrEmpty(abText) ? abText : abUn } });
                     }
                 }
-                ulong quoteId = (nested && topPid > 0 && topPid != pid) ? topPid : 0;
+                // PostInfoList.post_id is the thread's OP post_id rather than a subpost's parent floor;
+                // real parent floor ID is resolved from PbFloor when verifying grades.
+                ulong quoteId = 0;
                 list.Add(new Map {
                     { "type", nested ? "3" : "2" },
                     { "private", "0" },
@@ -392,8 +394,11 @@ internal static class Feed
             string date = Int64.TryParse(Field(post,"time"),out seconds) && seconds > 0
                 ? new DateTime(1970,1,1).AddSeconds(seconds).AddHours(8).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) : "";
             string parent = Field(post,"quote_id");
-            var url = Site + "/p/" + tid + "?pid=" + pid + "#" + pid;
-            if (type == "3" && PositiveId(parent)) url = Site + "/p/" + tid + "?pid=" + parent + "&cid=" + pid + "#" + pid;
+            var url = type == "3"
+                ? (PositiveId(parent)
+                    ? Site + "/p/" + tid + "?pid=" + parent + "&cid=" + pid + "#" + pid
+                    : Site + "/p/" + tid + "?pid=" + pid + "&cid=" + pid + "#" + pid)
+                : Site + "/p/" + tid + "?pid=" + pid + "&cid=0#" + pid;
             int level;
             var rawLevel = Field(author, "level_id");
             bool hasLevel = Int32.TryParse(rawLevel, NumberStyles.None, CultureInfo.InvariantCulture, out level) && level > 0;
@@ -581,6 +586,12 @@ internal sealed class PublicGrades
         var data=root.Child(2);
         if(data.Child(5).Number(1)!=tid || data.Child(6).Text(2)!=row[4].Trim())
             return "未核实到相同的原帖和贴吧";
+        if (nested) {
+            ulong parentFloor = data.Child(3).Number(1);
+            if (parentFloor > 0 && parentFloor != pid) {
+                row[7] = "https://tieba.baidu.com/p/" + tid + "?pid=" + parentFloor + "&cid=" + pid + "#" + pid;
+            }
+        }
         foreach(var item in data.Children(nested?4:3)) {
             if(item.Number(1)!=pid) continue;
             var author=item.Child(nested?7:23);
