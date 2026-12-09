@@ -98,17 +98,61 @@ object Reports {
     }
 
     fun isPublicTiebaLink(url: String): Boolean {
+        return extractThreadId(url) > 0L
+    }
+
+    fun extractThreadId(url: String): Long {
         return try {
             val u = URI(url)
-            u.scheme == "https" &&
+            if (u.scheme == "https" &&
                 u.host == "tieba.baidu.com" &&
                 u.port == -1 &&
                 u.userInfo == null &&
                 u.path != null &&
-                u.path.startsWith("/p/") &&
-                (u.path.substring(3).toLongOrNull() ?: 0L) > 0L
+                u.path.startsWith("/p/")
+            ) {
+                u.path.substring(3).toLongOrNull()?.takeIf { it > 0L } ?: 0L
+            } else {
+                0L
+            }
         } catch (_: Exception) {
-            false
+            0L
+        }
+    }
+
+    fun cleanThreadUrl(url: String): String? {
+        val tid = extractThreadId(url)
+        return if (tid > 0L) "https://tieba.baidu.com/p/$tid" else null
+    }
+
+    fun buildTiebaAppDeepLink(reply: ReplyRecord): String? {
+        val tid = extractThreadId(reply.url)
+        if (tid <= 0L) return null
+        val query = try { URI(reply.url).rawQuery ?: "" } catch (_: Exception) { "" }
+        val params = LinkedHashMap<String, String>()
+        for (pair in query.split('&')) {
+            if (pair.isEmpty()) continue
+            val idx = pair.indexOf('=')
+            if (idx > 0) params[pair.substring(0, idx)] = pair.substring(idx + 1)
+        }
+        val pidParam = params["pid"]?.toLongOrNull()?.takeIf { it > 0L } ?: 0L
+        val cidParam = params["cid"]?.toLongOrNull()?.takeIf { it > 0L } ?: 0L
+        val replyPid = reply.pid.toLongOrNull()?.takeIf { it > 0L } ?: 0L
+        val nested = reply.type == "楼中楼" || cidParam > 0L
+
+        return when {
+            !nested -> {
+                val targetPid = if (pidParam > 0L) pidParam else replyPid
+                if (targetPid > 0L) {
+                    "com.baidu.tieba://unidispatch/pb?tid=$tid&kz=$tid&pid=$targetPid"
+                } else {
+                    "com.baidu.tieba://unidispatch/pb?tid=$tid&kz=$tid"
+                }
+            }
+            pidParam > 0L && cidParam > 0L && pidParam != cidParam ->
+                "com.baidu.tieba://unidispatch/pb?tid=$tid&kz=$tid&pid=$pidParam&cid=$cidParam"
+            else ->
+                "com.baidu.tieba://unidispatch/pb?tid=$tid&kz=$tid"
         }
     }
 

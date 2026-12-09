@@ -96,11 +96,40 @@ class CoreTests {
     }
 
     @Test
-    fun publicLinkWhitelistBlocksUnsafeUrls() {
-        assertTrue(Reports.isPublicTiebaLink("https://tieba.baidu.com/p/9982228354?pid=123#123"))
+    fun publicLinkWhitelistAndDeepLinkBuildersWork() {
+        assertTrue(Reports.isPublicTiebaLink("https://tieba.baidu.com/p/9982228354?pid=123&cid=0#123"))
         assertFalse(Reports.isPublicTiebaLink("http://tieba.baidu.com/p/9982228354"))
         assertFalse(Reports.isPublicTiebaLink("https://evil.example/p/9982228354"))
         assertFalse(Reports.isPublicTiebaLink("javascript:alert(1)"))
+
+        assertEquals(
+            "https://tieba.baidu.com/p/9982228354",
+            Reports.cleanThreadUrl("https://tieba.baidu.com/p/9982228354?pid=152548746931&cid=0#152548746931")
+        )
+        val floorReply = ReplyRecord(
+            "152548746931", "楼层回复", "2026-12-05 10:00:00", "贴吧小管家", "小草", "标题", "正文",
+            "https://tieba.baidu.com/p/9982228354?pid=152548746931&cid=0#152548746931", "11", "ok", "2026-12-05 11:00:00"
+        )
+        assertEquals(
+            "com.baidu.tieba://unidispatch/pb?tid=9982228354&kz=9982228354&pid=152548746931",
+            Reports.buildTiebaAppDeepLink(floorReply)
+        )
+        val subReplyKnownParent = floorReply.copy(
+            pid = "222", type = "楼中楼",
+            url = "https://tieba.baidu.com/p/9982228354?pid=111&cid=222#222"
+        )
+        assertEquals(
+            "com.baidu.tieba://unidispatch/pb?tid=9982228354&kz=9982228354&pid=111&cid=222",
+            Reports.buildTiebaAppDeepLink(subReplyKnownParent)
+        )
+        val subReplyUnknownParent = floorReply.copy(
+            pid = "222", type = "楼中楼",
+            url = "https://tieba.baidu.com/p/9982228354?pid=222&cid=222#222"
+        )
+        assertEquals(
+            "com.baidu.tieba://unidispatch/pb?tid=9982228354&kz=9982228354",
+            Reports.buildTiebaAppDeepLink(subReplyUnknownParent)
+        )
     }
 
     @Test

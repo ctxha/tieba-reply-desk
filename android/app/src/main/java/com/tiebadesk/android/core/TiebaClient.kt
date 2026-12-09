@@ -392,11 +392,10 @@ object TiebaClient {
                         }
                     }
                 }
-                val quoteId = if (nested && topPid > 0L && topPid != pid) topPid else 0L
-                val url = if (nested && quoteId > 0L) {
-                    "$WEB_SITE/p/$tid?pid=$quoteId&cid=$pid#$pid"
+                val url = if (nested) {
+                    "$WEB_SITE/p/$tid?pid=$pid&cid=$pid#$pid"
                 } else {
-                    "$WEB_SITE/p/$tid?pid=$pid#$pid"
+                    "$WEB_SITE/p/$tid?pid=$pid&cid=0#$pid"
                 }
                 rows.add(
                     ReplyRecord(
@@ -458,6 +457,12 @@ class PublicGrades(
         if (waitMs > 0L) delay(waitMs)
     }
 
+    private data class LookupOutcome(
+        val grade: String,
+        val reason: String,
+        val fixedUrl: String? = null
+    )
+
     private fun matchProto(
         body: ByteArray,
         tid: Long,
@@ -465,7 +470,7 @@ class PublicGrades(
         nested: Boolean,
         row: ReplyRecord,
         portrait: String?
-    ): Pair<String, String> {
+    ): LookupOutcome {
         val root = ProtoFields(body)
         val err = root.child(1)
         if (err.number(1) != 0L) {
@@ -473,34 +478,40 @@ class PublicGrades(
             if (listOf("验证", "登录", "访问频繁", "请求过于频繁", "权限").any { msg.contains(it) }) {
                 throw SecurityException("原帖访问受限（服务代码 ${err.number(1)}），本次已停止查询等级")
             }
-            return "" to "原帖未提供回复（服务代码 ${err.number(1)}）"
+            return LookupOutcome("", "原帖未提供回复（服务代码 ${err.number(1)}）")
         }
         val data = root.child(2)
         if (data.child(5).number(1) != tid || data.child(6).text(2) != row.forum.trim()) {
-            return "" to "未核实到相同的原帖和贴吧"
+            return LookupOutcome("", "未核实到相同的原帖和贴吧")
         }
+        val fixedUrl = if (nested) {
+            val parentFloorPid = data.child(3).number(1)
+            if (parentFloorPid > 0L && parentFloorPid != pid) {
+                "https://tieba.baidu.com/p/$tid?pid=$parentFloorPid&cid=$pid#$pid"
+            } else null
+        } else null
         for (item in data.children(if (nested) 4 else 3)) {
             if (item.number(1) != pid) continue
             val author = item.child(if (nested) 7 else 23)
             val authorId = item.number(if (nested) 4 else 19)
             if (authorId != 0L && author.number(2) != 0L && author.number(2) != authorId) {
-                return "" to "原帖作者编号不一致"
+                return LookupOutcome("", "原帖作者编号不一致", fixedUrl)
             }
             val same = if (!portrait.isNullOrBlank()) {
                 author.text(5).substringBefore('?') == portrait
             } else {
                 row.author.isNotEmpty() && (row.author == author.text(4) || row.author == author.text(3))
             }
-            if (!same) return "" to "未核实到同一作者"
+            if (!same) return LookupOutcome("", "未核实到同一作者", fixedUrl)
             val grade = author.number(23)
-            if (grade <= 0L || grade > Int.MAX_VALUE) return "" to "原帖未提供有效的吧等级"
+            if (grade <= 0L || grade > Int.MAX_VALUE) return LookupOutcome("", "原帖未提供有效的吧等级", fixedUrl)
             val now = Reports.nowBeijing()
-            return grade.toString() to "公开原帖作者等级，复核于 $now（北京时间）"
+            return LookupOutcome(grade.toString(), "公开原帖作者等级，复核于 $now（北京时间）", fixedUrl)
         }
-        return "" to "原帖中未找到该回复 ID"
+        return LookupOutcome("", "原帖中未找到该回复 ID", fixedUrl)
     }
 
-    private suspend fun lookupRow(row: ReplyRecord, portrait: String?): Pair<String, String> {
+    private suspend fun lookupRow(row: ReplyRecord, portrait: String?): LookupOutcome {
         val tid = try {
             val u = URI(row.url)
             if (u.host != "tieba.baidu.com" || u.path == null || !u.path.startsWith("/p/")) 0L
@@ -509,7 +520,7 @@ class PublicGrades(
             0L
         }
         val pid = row.pid.toLongOrNull() ?: 0L
-        if (tid <= 0L || pid <= 0L) return "" to "缺少可核实的帖子或回复编号"
+        if (tid <= 0L || pid <= 0L) return LookupOutcome("", "缺少可核实的帖子或回复编号")
         val nested = row.type == "楼中楼"
         val raw = TiebaClient.postProto("/c/f/pb/floor", 302002, ProtoFields.floorRequest(tid, pid, nested), 12000)
         return matchProto(raw, tid, pid, nested, row, portrait)
@@ -584,6 +595,7 @@ class PublicGrades(
 
                         var newGrade = ""
                         var newReason = row.levelSource
+                        var newUrl = row.url
                         var countMiss = false
                         try {
                             waitDispatchSlot()
@@ -593,9 +605,10 @@ class PublicGrades(
                                 continue
                             }
                             val verifiedAt = Reports.nowBeijing()
-                            val (g, r) = lookupRow(row, portrait)
-                            newGrade = g
-                            newReason = r
+                            val outcome = lookupRow(row, portrait)
+                            newGrade = outcome.grade
+                            newReason = outcome.reason
+                            if (outcome.fixedUrl != null) newUrl = outcome.fixedUrl
                             mutex.withLock {
                                 networkFailures = 0
                                 if (newGrade.isNotEmpty()) {
@@ -626,7 +639,7 @@ class PublicGrades(
                             mutex.withLock { networkFailures++ }
                         }
 
-                        result[idx] = row.copy(level = newGrade, levelSource = newReason)
+                        result[idx] = row.copy(url = newUrl, level = newGrade, levelSource = newReason)
                         val (c, f) = mutex.withLock {
                             if (networkFailures >= 4 && pausedReason == null) {
                                 pausedReason = "原帖查询连续失败，本次已暂停核验"

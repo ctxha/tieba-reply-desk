@@ -1,5 +1,6 @@
 package com.tiebadesk.android
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -470,21 +471,70 @@ fun TiebaDeskApp(vm: DeskViewModel = viewModel()) {
 
     val activeReply = selectedReply
     if (activeReply != null) {
+        fun openBrowserUrl(targetUrl: String) {
+            try {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            } catch (e: Exception) {
+                Toast.makeText(context, "无法打开浏览器：${e.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        fun openInTiebaApp(reply: ReplyRecord) {
+            val deepLink = Reports.buildTiebaAppDeepLink(reply)
+            val fallbackWeb = Reports.cleanThreadUrl(reply.url)
+            if (deepLink != null) {
+                try {
+                    val official = Intent(Intent.ACTION_VIEW, Uri.parse(deepLink)).apply {
+                        setPackage("com.baidu.tieba")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(official)
+                    return
+                } catch (_: ActivityNotFoundException) {
+                } catch (_: Exception) {
+                }
+                try {
+                    val anyClient = Intent(Intent.ACTION_VIEW, Uri.parse(deepLink)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(anyClient)
+                    return
+                } catch (_: ActivityNotFoundException) {
+                } catch (_: Exception) {
+                }
+            }
+            if (fallbackWeb != null) {
+                Toast.makeText(context, "未检测到贴吧 App，已改用浏览器打开主帖", Toast.LENGTH_SHORT).show()
+                openBrowserUrl(fallbackWeb)
+            } else {
+                Toast.makeText(context, "无法识别该贴吧链接", Toast.LENGTH_SHORT).show()
+            }
+        }
+
         ReplyDetailSheet(
             reply = activeReply,
             onDismiss = { selectedReply = null },
-            onCopy = { text ->
+            onCopyContent = { text ->
                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("贴吧回复正文", text))
                 Toast.makeText(context, "已复制发言正文", Toast.LENGTH_SHORT).show()
             },
-            onOpenUrl = { url ->
-                if (Reports.isPublicTiebaLink(url)) {
-                    try {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                    } catch (e: Exception) {
-                        Toast.makeText(context, "无法打开浏览器：${e.message}", Toast.LENGTH_SHORT).show()
-                    }
+            onCopyLink = { reply ->
+                val link = Reports.cleanThreadUrl(reply.url) ?: reply.url
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("贴吧原帖链接", link))
+                Toast.makeText(context, "已复制主帖链接，可直接粘贴到贴吧 App 或浏览器", Toast.LENGTH_SHORT).show()
+            },
+            onOpenInApp = { reply -> openInTiebaApp(reply) },
+            onOpenInBrowser = { reply ->
+                val cleanUrl = Reports.cleanThreadUrl(reply.url)
+                if (cleanUrl != null) {
+                    openBrowserUrl(cleanUrl)
+                } else {
+                    Toast.makeText(context, "无法识别该贴吧链接", Toast.LENGTH_SHORT).show()
                 }
             }
         )
@@ -1341,10 +1391,13 @@ private fun PillTag(text: String, fg: Color, bg: Color, border: Color) {
 private fun ReplyDetailSheet(
     reply: ReplyRecord,
     onDismiss: () -> Unit,
-    onCopy: (String) -> Unit,
-    onOpenUrl: (String) -> Unit
+    onCopyContent: (String) -> Unit,
+    onCopyLink: (ReplyRecord) -> Unit,
+    onOpenInApp: (ReplyRecord) -> Unit,
+    onOpenInBrowser: (ReplyRecord) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val hasValidLink = Reports.isPublicTiebaLink(reply.url)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -1414,33 +1467,59 @@ private fun ReplyDetailSheet(
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedButton(
-                    onClick = { onCopy(reply.content) },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("复制正文")
-                }
                 Button(
-                    onClick = { onOpenUrl(reply.url) },
-                    enabled = Reports.isPublicTiebaLink(reply.url),
+                    onClick = { onOpenInApp(reply) },
+                    enabled = hasValidLink,
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = NeonColors.Brand),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("打开原帖")
+                    Text("贴吧 App 打开", maxLines = 1, softWrap = false)
+                }
+                OutlinedButton(
+                    onClick = { onOpenInBrowser(reply) },
+                    enabled = hasValidLink,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("浏览器看主帖", maxLines = 1, softWrap = false)
                 }
             }
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { onCopyContent(reply.content) },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("复制正文", maxLines = 1, softWrap = false)
+                }
+                OutlinedButton(
+                    onClick = { onCopyLink(reply) },
+                    enabled = hasValidLink,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("复制主帖链接", maxLines = 1, softWrap = false)
+                }
+            }
+            Spacer(modifier = Modifier.height(14.dp))
         }
     }
 }
