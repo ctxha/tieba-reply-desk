@@ -111,6 +111,8 @@ import com.tiebadesk.android.core.ForumGroup
 import com.tiebadesk.android.core.ForumSortMode
 import com.tiebadesk.android.core.ReplyRecord
 import com.tiebadesk.android.core.Reports
+import com.tiebadesk.android.core.SearchChannel
+import com.tiebadesk.android.core.TiebaClient
 import com.tiebadesk.android.core.WorkbookReport
 import com.tiebadesk.android.ui.DeskUiState
 import com.tiebadesk.android.ui.DeskViewModel
@@ -371,6 +373,7 @@ fun TiebaDeskApp(vm: DeskViewModel = viewModel()) {
             item(key = "collect-card") {
                 CollectCard(
                     state = state,
+                    onChannelChange = vm::setSearchChannel,
                     onTargetChange = vm::setTargetInput,
                     onVerifyToggle = vm::setVerifyGrades,
                     onStart = {
@@ -702,23 +705,79 @@ private fun NeonCatBadgeIcon(modifier: Modifier = Modifier) {
 @Composable
 private fun CollectCard(
     state: DeskUiState,
+    onChannelChange: (SearchChannel) -> Unit,
     onTargetChange: (String) -> Unit,
     onVerifyToggle: (Boolean) -> Unit,
     onStart: () -> Unit,
     onStop: () -> Unit
 ) {
+    val extractedId = remember(state.searchChannel, state.targetInput) {
+        if (state.searchChannel == SearchChannel.TIEBA_ID) {
+            TiebaClient.extractTiebaIdDigits(state.targetInput)
+        } else ""
+    }
+    val placeholderText = when (state.searchChannel) {
+        SearchChannel.TIEBA_ID -> "粘贴含数字贴吧 ID 的文本（自动提数，限 50 字）"
+        SearchChannel.HOME_LINK -> "粘贴个人主页链接或 tb. portrait（支持带文案）"
+        SearchChannel.USERNAME -> "输入百度用户名（精确匹配）"
+    }
+
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = NeonColors.Surface,
         border = BorderStroke(1.dp, NeonColors.Border)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            Text(
-                text = "目标账号",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = NeonColors.Ink
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "目标账号",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = NeonColors.Ink
+                )
+                if (state.searchChannel == SearchChannel.TIEBA_ID) {
+                    Text(
+                        text = "${state.targetInput.length}/${TiebaClient.TIEBA_ID_MAX_CHARS}",
+                        fontSize = 11.sp,
+                        color = if (state.targetInput.length >= TiebaClient.TIEBA_ID_MAX_CHARS) NeonColors.Amber else NeonColors.Faint
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(NeonColors.SegmentTrack)
+                    .padding(3.dp)
+            ) {
+                for (ch in SearchChannel.entries) {
+                    val selected = state.searchChannel == ch
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(if (selected) NeonColors.Surface else Color.Transparent)
+                            .then(if (selected) Modifier.border(1.dp, NeonColors.Border, RoundedCornerShape(7.dp)) else Modifier)
+                            .clickable(enabled = !state.isBusy) { onChannelChange(ch) }
+                            .padding(vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = ch.label,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) NeonColors.Brand else NeonColors.Muted,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
             Spacer(modifier = Modifier.height(8.dp))
             OutlinedTextField(
                 value = state.targetInput,
@@ -727,7 +786,7 @@ private fun CollectCard(
                 singleLine = true,
                 placeholder = {
                     Text(
-                        text = "粘贴主页链接、数字贴吧 ID、portrait 或用户名",
+                        text = placeholderText,
                         fontSize = 13.sp,
                         color = NeonColors.Faint,
                         maxLines = 1,
@@ -752,6 +811,15 @@ private fun CollectCard(
                 keyboardActions = KeyboardActions(onSearch = { onStart() }),
                 modifier = Modifier.fillMaxWidth()
             )
+            if (state.searchChannel == SearchChannel.TIEBA_ID && extractedId.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "将自动提取贴吧 ID：$extractedId",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = NeonColors.Emerald
+                )
+            }
             Spacer(modifier = Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
