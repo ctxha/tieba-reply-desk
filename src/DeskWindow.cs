@@ -14,162 +14,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-internal static class UiTheme
-{
-    public static readonly float DpiScale = DetectDpiScale();
-
-    private static float DetectDpiScale()
-    {
-        try {
-            using (var g = Graphics.FromHwnd(IntPtr.Zero)) {
-                float scale = g.DpiX / 96f;
-                return Math.Max(1f, Math.Min(2.5f, scale));
-            }
-        } catch {
-            return 1f;
-        }
-    }
-
-    public static int S(int px) { return (int)Math.Round(px * DpiScale); }
-    public static float Sf(float px) { return px * DpiScale; }
-    public static Padding Pad(int l, int t, int r, int b) { return new Padding(S(l), S(t), S(r), S(b)); }
-    public static Padding Pad(int all) { int v = S(all); return new Padding(v, v, v, v); }
-
-    public static readonly Color Canvas = Color.FromArgb(244, 246, 250);
-    public static readonly Color Surface = Color.FromArgb(255, 255, 255);
-    public static readonly Color SurfaceAlt = Color.FromArgb(248, 250, 252);
-    public static readonly Color SurfaceHover = Color.FromArgb(245, 247, 255);
-    public static readonly Color SurfaceSelect = Color.FromArgb(238, 242, 255);
-    public static readonly Color SegmentTrack = Color.FromArgb(238, 241, 247);
-
-    public static readonly Color Border = Color.FromArgb(226, 232, 240);
-    public static readonly Color BorderStrong = Color.FromArgb(203, 213, 225);
-    public static readonly Color Divider = Color.FromArgb(241, 245, 249);
-
-    public static readonly Color Ink = Color.FromArgb(15, 23, 42);
-    public static readonly Color InkSoft = Color.FromArgb(51, 65, 85);
-    public static readonly Color Muted = Color.FromArgb(100, 116, 139);
-    public static readonly Color Faint = Color.FromArgb(148, 163, 184);
-
-    public static readonly Color Brand = Color.FromArgb(79, 70, 229);
-    public static readonly Color BrandHover = Color.FromArgb(67, 56, 202);
-    public static readonly Color BrandDown = Color.FromArgb(55, 48, 163);
-    public static readonly Color BrandCyan = Color.FromArgb(6, 182, 212);
-    public static readonly Color BrandTint = Color.FromArgb(238, 242, 255);
-    public static readonly Color BrandBorder = Color.FromArgb(199, 210, 254);
-
-    public static readonly Color Emerald = Color.FromArgb(5, 150, 105);
-    public static readonly Color EmeraldHover = Color.FromArgb(4, 120, 87);
-    public static readonly Color EmeraldTint = Color.FromArgb(236, 253, 245);
-    public static readonly Color EmeraldBorder = Color.FromArgb(167, 243, 208);
-
-    public static readonly Color Amber = Color.FromArgb(217, 119, 6);
-    public static readonly Color AmberTint = Color.FromArgb(255, 251, 235);
-    public static readonly Color AmberBorder = Color.FromArgb(253, 230, 138);
-
-    public static readonly Color Rose = Color.FromArgb(225, 29, 72);
-    public static readonly Color RoseTint = Color.FromArgb(255, 241, 242);
-    public static readonly Color RoseBorder = Color.FromArgb(254, 205, 211);
-
-    private static readonly Dictionary<string, Font> FontCache = new Dictionary<string, Font>();
-
-    public static Font Face(float size, bool bold)
-    {
-        string key = size.ToString("0.##", CultureInfo.InvariantCulture) + (bold ? "B" : "R");
-        Font f;
-        if (!FontCache.TryGetValue(key, out f)) {
-            FontCache[key] = f = new Font("Microsoft YaHei UI", size, bold ? FontStyle.Bold : FontStyle.Regular);
-        }
-        return f;
-    }
-
-    public static Color ResolveBg(Control c, Color fallback)
-    {
-        for (Control p = c != null ? c.Parent : null; p != null; p = p.Parent) {
-            var card = p as CardPanel;
-            if (card != null) return card.FillColor;
-            if (p.BackColor != Color.Transparent && p.BackColor.A == 255) return p.BackColor;
-        }
-        return fallback;
-    }
-
-    public static GraphicsPath RoundRect(RectangleF r, float radius)
-    {
-        var path = new GraphicsPath();
-        float d = Math.Max(1f, Math.Min(radius * 2f, Math.Min(r.Width, r.Height)));
-        path.AddArc(r.X, r.Y, d, d, 180, 90);
-        path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-        path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-        path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
-        path.CloseFigure();
-        return path;
-    }
-
-    public static void PaintNeonCatMark(Graphics g, Rectangle bounds, float radius)
-    {
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-        var rect = new RectangleF(bounds.X, bounds.Y, bounds.Width - 0.5f, bounds.Height - 0.5f);
-        using (var bgPath = RoundRect(rect, radius))
-        using (var grad = new LinearGradientBrush(rect, Brand, BrandCyan, 38f)) {
-            g.FillPath(grad, bgPath);
-        }
-        float w = bounds.Width;
-        float h = bounds.Height;
-        float ox = bounds.X;
-        float oy = bounds.Y;
-        using (var head = new GraphicsPath()) {
-            PointF[] pts = {
-                new PointF(ox + w * 0.25f, oy + h * 0.44f),
-                new PointF(ox + w * 0.27f, oy + h * 0.23f),
-                new PointF(ox + w * 0.42f, oy + h * 0.34f),
-                new PointF(ox + w * 0.58f, oy + h * 0.34f),
-                new PointF(ox + w * 0.73f, oy + h * 0.23f),
-                new PointF(ox + w * 0.75f, oy + h * 0.44f),
-                new PointF(ox + w * 0.78f, oy + h * 0.62f),
-                new PointF(ox + w * 0.66f, oy + h * 0.76f),
-                new PointF(ox + w * 0.50f, oy + h * 0.79f),
-                new PointF(ox + w * 0.34f, oy + h * 0.76f),
-                new PointF(ox + w * 0.22f, oy + h * 0.62f)
-            };
-            head.AddPolygon(pts);
-            using (var white = new SolidBrush(Color.FromArgb(245, 255, 255, 255))) {
-                g.FillPath(white, head);
-            }
-        }
-        float eyeR = Math.Max(1.6f, w * 0.055f);
-        using (var eyeBrush = new SolidBrush(Brand)) {
-            g.FillEllipse(eyeBrush, ox + w * 0.37f - eyeR, oy + h * 0.54f - eyeR, eyeR * 2f, eyeR * 2f);
-            g.FillEllipse(eyeBrush, ox + w * 0.63f - eyeR, oy + h * 0.54f - eyeR, eyeR * 2f, eyeR * 2f);
-        }
-        using (var noseBrush = new SolidBrush(BrandCyan)) {
-            float nr = Math.Max(1.3f, w * 0.04f);
-            g.FillEllipse(noseBrush, ox + w * 0.50f - nr, oy + h * 0.63f - nr * 0.7f, nr * 2f, nr * 1.4f);
-        }
-    }
-
-    [DllImport("user32.dll", CharSet = CharSet.Auto)]
-    private static extern bool DestroyIcon(IntPtr handle);
-
-    public static Icon BuildAppIcon()
-    {
-        using (var bmp = new Bitmap(32, 32)) {
-            using (var g = Graphics.FromImage(bmp)) {
-                g.Clear(Color.Transparent);
-                PaintNeonCatMark(g, new Rectangle(0, 0, 32, 32), 8f);
-            }
-            IntPtr hIcon = bmp.GetHicon();
-            try {
-                using (var temp = Icon.FromHandle(hIcon)) {
-                    return (Icon)temp.Clone();
-                }
-            } finally {
-                DestroyIcon(hIcon);
-            }
-        }
-    }
-}
-
 internal enum PillStyle { Primary, Secondary, Success, Danger, SegmentActive, SegmentIdle }
 
 internal sealed class PillButton : Button
@@ -179,6 +23,7 @@ internal sealed class PillButton : Button
     private bool pressed;
     public int Radius { get; set; }
     public Color CanvasOverride { get; set; }
+    public bool UseSegmentTrackBg { get; set; }
 
     public PillButton(string text, PillStyle style, int logicalHeight)
     {
@@ -224,17 +69,26 @@ internal sealed class PillButton : Button
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-        Color parentBg = CanvasOverride != Color.Transparent ? CanvasOverride : UiTheme.ResolveBg(this, UiTheme.Surface);
-        g.Clear(parentBg);
+
+        if (UseSegmentTrackBg) {
+            g.Clear(UiTheme.SegmentTrack);
+        } else if (CanvasOverride != Color.Transparent) {
+            g.Clear(CanvasOverride);
+        } else if (UiTheme.IsDark && UiTheme.PaintParentSlice(g, this, true)) {
+            // Blended directly on frosted surface
+        } else {
+            g.Clear(UiTheme.ResolveBg(this, UiTheme.Surface));
+        }
 
         var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
         Color fill = UiTheme.Surface;
         Color border = UiTheme.BorderStrong;
         Color fg = UiTheme.Ink;
         bool useBrandGradient = false;
+        bool topRim = false;
 
         if (!Enabled) {
-            fill = style == PillStyle.SegmentIdle ? Color.Transparent : UiTheme.SurfaceAlt;
+            fill = style == PillStyle.SegmentIdle ? Color.Transparent : (UiTheme.IsDark ? Color.FromArgb(40, 255, 255, 255) : UiTheme.SurfaceAlt);
             border = style == PillStyle.SegmentIdle ? Color.Transparent : UiTheme.Border;
             fg = UiTheme.Faint;
         } else {
@@ -242,31 +96,37 @@ internal sealed class PillButton : Button
                 case PillStyle.Primary:
                     useBrandGradient = !pressed;
                     fill = pressed ? UiTheme.BrandDown : (hovered ? UiTheme.BrandHover : UiTheme.Brand);
-                    border = Color.Transparent;
+                    border = UiTheme.IsDark ? Color.FromArgb(65, 255, 255, 255) : Color.Transparent;
                     fg = Color.White;
+                    topRim = UiTheme.IsDark;
                     break;
                 case PillStyle.Success:
-                    fill = pressed ? UiTheme.EmeraldHover : (hovered ? UiTheme.EmeraldHover : UiTheme.Emerald);
-                    border = Color.Transparent;
-                    fg = Color.White;
+                    fill = pressed ? UiTheme.EmeraldHover : (hovered ? UiTheme.EmeraldHover : (UiTheme.IsDark ? Color.FromArgb(48, 16, 185, 129) : UiTheme.Emerald));
+                    border = UiTheme.IsDark ? Color.FromArgb(95, 110, 231, 183) : Color.Transparent;
+                    fg = UiTheme.IsDark ? Color.FromArgb(167, 243, 208) : Color.White;
                     break;
                 case PillStyle.Danger:
-                    fill = pressed ? Color.FromArgb(255, 228, 230) : (hovered ? UiTheme.RoseTint : UiTheme.Surface);
+                    fill = UiTheme.IsDark
+                        ? (pressed ? Color.FromArgb(95, 244, 63, 94) : (hovered ? Color.FromArgb(72, 244, 63, 94) : Color.FromArgb(42, 244, 63, 94)))
+                        : (pressed ? Color.FromArgb(255, 228, 230) : (hovered ? UiTheme.RoseTint : UiTheme.Surface));
                     border = UiTheme.RoseBorder;
                     fg = UiTheme.Rose;
                     break;
                 case PillStyle.SegmentActive:
-                    fill = UiTheme.Surface;
-                    border = UiTheme.Border;
-                    fg = UiTheme.Brand;
+                    fill = UiTheme.IsDark ? Color.FromArgb(52, 255, 255, 255) : UiTheme.Surface;
+                    border = UiTheme.IsDark ? Color.FromArgb(70, 255, 255, 255) : UiTheme.Border;
+                    fg = UiTheme.IsDark ? Color.White : UiTheme.Brand;
+                    topRim = UiTheme.IsDark;
                     break;
                 case PillStyle.SegmentIdle:
-                    fill = hovered ? Color.FromArgb(228, 233, 243) : Color.Transparent;
+                    fill = hovered ? (UiTheme.IsDark ? Color.FromArgb(24, 255, 255, 255) : Color.FromArgb(228, 233, 243)) : Color.Transparent;
                     border = Color.Transparent;
                     fg = hovered ? UiTheme.Ink : UiTheme.Muted;
                     break;
                 default:
-                    fill = pressed ? UiTheme.SegmentTrack : (hovered ? UiTheme.SurfaceAlt : UiTheme.Surface);
+                    fill = UiTheme.IsDark
+                        ? (pressed ? Color.FromArgb(46, 255, 255, 255) : (hovered ? Color.FromArgb(34, 255, 255, 255) : Color.FromArgb(20, 255, 255, 255)))
+                        : (pressed ? UiTheme.SegmentTrack : (hovered ? UiTheme.SurfaceAlt : UiTheme.Surface));
                     border = hovered ? UiTheme.BrandBorder : UiTheme.BorderStrong;
                     fg = UiTheme.InkSoft;
                     break;
@@ -276,14 +136,22 @@ internal sealed class PillButton : Button
         using (var path = UiTheme.RoundRect(rect, Radius)) {
             if (useBrandGradient && Enabled) {
                 Color c1 = hovered ? UiTheme.BrandHover : UiTheme.Brand;
-                Color c2 = hovered ? Color.FromArgb(56, 130, 218) : Color.FromArgb(59, 130, 246);
-                using (var grad = new LinearGradientBrush(rect, c1, c2, 12f)) {
+                Color c2 = hovered ? UiTheme.Mix(UiTheme.BrandCyan, Color.White, 0.1f) : UiTheme.BrandCyan;
+                using (var grad = new LinearGradientBrush(rect, c1, c2, 16f)) {
                     g.FillPath(grad, path);
                 }
             } else if (fill != Color.Transparent) {
                 using (var brush = new SolidBrush(fill)) {
                     g.FillPath(brush, path);
                 }
+            }
+            if (topRim) {
+                var oldClip = g.Clip;
+                g.SetClip(path, CombineMode.Intersect);
+                using (var rim = new Pen(Color.FromArgb(64, 255, 255, 255), 1f)) {
+                    g.DrawLine(rim, rect.Left + 2, rect.Top + 1, rect.Right - 2, rect.Top + 1);
+                }
+                g.Clip = oldClip;
             }
             if (border != Color.Transparent) {
                 using (var pen = new Pen(border, 1f)) {
@@ -303,12 +171,13 @@ internal sealed class CardPanel : Panel
     public Color FillColor { get; set; }
     public Color BorderColor { get; set; }
     public Color AccentStrip { get; set; }
+    public bool IsNoticeTint { get; set; }
 
     public CardPanel()
     {
         Radius = UiTheme.S(12);
-        FillColor = UiTheme.Surface;
-        BorderColor = UiTheme.Border;
+        FillColor = Color.Transparent;
+        BorderColor = Color.Transparent;
         AccentStrip = Color.Transparent;
         BackColor = Color.Transparent;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
@@ -319,31 +188,73 @@ internal sealed class CardPanel : Panel
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        Color parentBg = UiTheme.ResolveBg(this, UiTheme.Canvas);
-        g.Clear(parentBg);
+
+        if (!UiTheme.PaintParentSlice(g, this, false)) {
+            Color parentBg = UiTheme.ResolveBg(this, UiTheme.Canvas);
+            g.Clear(parentBg);
+        }
 
         float sh = UiTheme.Sf(2f);
         var shadowRect = new RectangleF(1f, sh, Width - 2.5f, Height - sh - 1f);
         using (var sp = UiTheme.RoundRect(shadowRect, Radius))
-        using (var sb = new SolidBrush(Color.FromArgb(14, 15, 23, 42))) {
+        using (var sb = new SolidBrush(Color.FromArgb(UiTheme.IsDark ? 88 : 14, 0, 0, 0))) {
             g.FillPath(sb, sp);
         }
 
         var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - sh - 1.5f);
         using (var path = UiTheme.RoundRect(rect, Radius)) {
-            using (var fill = new SolidBrush(FillColor)) {
-                g.FillPath(fill, path);
+            var oldClip = g.Clip;
+            g.SetClip(path, CombineMode.Intersect);
+
+            if (UiTheme.IsDark) {
+                if (!UiTheme.PaintParentSlice(g, this, true)) {
+                    using (var fill = new SolidBrush(FillColor != Color.Transparent ? FillColor : UiTheme.Surface)) {
+                        g.FillPath(fill, path);
+                    }
+                    if (UiTheme.Current.Grain > 0) {
+                        using (var tb = new TextureBrush(UiTheme.GetGrainTile(), WrapMode.Tile)) {
+                            g.FillRectangle(tb, rect);
+                        }
+                    }
+                }
+                if (IsNoticeTint) {
+                    using (var tint = new SolidBrush(Color.FromArgb(46, UiTheme.Brand))) {
+                        g.FillRectangle(tint, rect);
+                    }
+                }
+                // Matte frosted top-down specular sheen
+                int sheenA = Math.Min(46, 12 + UiTheme.Current.Milky * 2);
+                using (var sheen = new LinearGradientBrush(
+                    new RectangleF(rect.X, rect.Y, Math.Max(1f, rect.Width), Math.Max(2f, rect.Height * 0.55f)),
+                    Color.FromArgb(sheenA, 255, 255, 255),
+                    Color.FromArgb(0, 255, 255, 255), 90f)) {
+                    g.FillRectangle(sheen, rect.X, rect.Y, rect.Width, rect.Height * 0.55f);
+                }
+            } else {
+                Color useFill = IsNoticeTint ? UiTheme.BrandTint : (FillColor != Color.Transparent ? FillColor : UiTheme.Surface);
+                using (var fill = new SolidBrush(useFill)) {
+                    g.FillPath(fill, path);
+                }
             }
+
             if (AccentStrip != Color.Transparent) {
-                var oldClip = g.Clip;
-                g.SetClip(path, CombineMode.Intersect);
                 using (var ab = new SolidBrush(AccentStrip)) {
                     g.FillRectangle(ab, 0, 0, Width, Math.Max(3, UiTheme.S(3)));
                 }
-                g.Clip = oldClip;
             }
-            using (var pen = new Pen(BorderColor, 1f)) {
+            g.Clip = oldClip;
+
+            Color useBorder = IsNoticeTint ? UiTheme.BrandBorder : (BorderColor != Color.Transparent ? BorderColor : UiTheme.Border);
+            using (var pen = new Pen(useBorder, 1f)) {
                 g.DrawPath(pen, path);
+            }
+            if (UiTheme.IsDark) {
+                // Crisp frosted inner highlight along top edge
+                var innerTop = new RectangleF(rect.X + 1f, rect.Y + 1f, Math.Max(1f, rect.Width - 2f), Math.Max(1f, rect.Height - 2f));
+                using (var ip = UiTheme.RoundRect(innerTop, Math.Max(1f, Radius - 1f)))
+                using (var rimPen = new Pen(Color.FromArgb(Math.Min(70, 20 + UiTheme.Current.Milky * 2), 255, 255, 255), 1f)) {
+                    g.DrawPath(rimPen, ip);
+                }
             }
         }
     }
@@ -368,12 +279,21 @@ internal sealed class RoundedInput : Panel
         Inner.BackColor = UiTheme.SurfaceAlt;
         Inner.ForeColor = UiTheme.Ink;
         Inner.Font = UiTheme.Face(fontSize, false);
-        Inner.GotFocus += (s, e) => { focused = true; BackColor = UiTheme.Surface; Inner.BackColor = UiTheme.Surface; Invalidate(); };
-        Inner.LostFocus += (s, e) => { focused = false; BackColor = UiTheme.SurfaceAlt; Inner.BackColor = UiTheme.SurfaceAlt; Invalidate(); };
+        Inner.GotFocus += (s, e) => { focused = true; SyncTheme(); };
+        Inner.LostFocus += (s, e) => { focused = false; SyncTheme(); };
         Controls.Add(Inner);
         Click += (s, e) => Inner.Focus();
         Resize += (s, e) => PositionInner();
         PositionInner();
+    }
+
+    public void SyncTheme()
+    {
+        Color bg = focused ? (UiTheme.IsDark ? UiTheme.Surface : UiTheme.Surface) : UiTheme.SurfaceAlt;
+        BackColor = bg;
+        Inner.BackColor = bg;
+        Inner.ForeColor = UiTheme.Ink;
+        Invalidate();
     }
 
     private void PositionInner()
@@ -388,8 +308,9 @@ internal sealed class RoundedInput : Panel
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        Color parentBg = UiTheme.ResolveBg(this, UiTheme.Surface);
-        g.Clear(parentBg);
+        if (!(UiTheme.IsDark && UiTheme.PaintParentSlice(g, this, true))) {
+            g.Clear(UiTheme.ResolveBg(this, UiTheme.Surface));
+        }
 
         var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
         using (var path = UiTheme.RoundRect(rect, Radius)) {
@@ -428,8 +349,9 @@ internal sealed class BadgeLabel : Label
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-        Color parentBg = UiTheme.ResolveBg(this, UiTheme.Surface);
-        g.Clear(parentBg);
+        if (!(UiTheme.IsDark && UiTheme.PaintParentSlice(g, this, true))) {
+            g.Clear(UiTheme.ResolveBg(this, UiTheme.Surface));
+        }
 
         var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
         using (var path = UiTheme.RoundRect(rect, Height / 2f)) {
@@ -441,7 +363,7 @@ internal sealed class BadgeLabel : Label
     }
 }
 
-internal sealed class DeskWindow : Form
+internal sealed class DeskWindow : Form, IFrostedBackdropHost
 {
     const string MissingForumLabel = "（吧名缺失）";
     const string RepoUrl = "https://github.com/ctxha/tieba-reply-desk";
@@ -453,15 +375,16 @@ internal sealed class DeskWindow : Form
     readonly CheckBox onlyMissing = new CheckBox { Text = "仅缺等级", AutoSize = true, Anchor = AnchorStyles.Left, Cursor = Cursors.Hand };
     readonly PillButton start = new PillButton("开始采集", PillStyle.Primary, 36);
     readonly PillButton stop = new PillButton("停止", PillStyle.Danger, 36);
+    readonly PillButton themeBtn = new PillButton("主题设置", PillStyle.Secondary, 34);
     readonly PillButton noticeBtn = new PillButton("开源公告", PillStyle.Secondary, 34);
     readonly PillButton import = new PillButton("打开 CSV", PillStyle.Secondary, 34);
     readonly PillButton enrich = new PillButton("从明细补查等级", PillStyle.Secondary, 34);
     readonly PillButton excel = new PillButton("导出 Excel", PillStyle.Success, 36);
-    readonly PillButton byForum = new PillButton("按吧汇总", PillStyle.SegmentActive, 30) { Radius = UiTheme.S(7) };
-    readonly PillButton byPost = new PillButton("发言明细", PillStyle.SegmentIdle, 30) { Radius = UiTheme.S(7) };
-    readonly PillButton chTiebaId = new PillButton("贴吧 ID", PillStyle.SegmentActive, 26) { Radius = UiTheme.S(6) };
-    readonly PillButton chHomeLink = new PillButton("主页链接", PillStyle.SegmentIdle, 26) { Radius = UiTheme.S(6) };
-    readonly PillButton chUsername = new PillButton("用户名", PillStyle.SegmentIdle, 26) { Radius = UiTheme.S(6) };
+    readonly PillButton byForum = new PillButton("按吧汇总", PillStyle.SegmentActive, 30) { Radius = UiTheme.S(7), UseSegmentTrackBg = true };
+    readonly PillButton byPost = new PillButton("发言明细", PillStyle.SegmentIdle, 30) { Radius = UiTheme.S(7), UseSegmentTrackBg = true };
+    readonly PillButton chTiebaId = new PillButton("贴吧 ID", PillStyle.SegmentActive, 26) { Radius = UiTheme.S(6), UseSegmentTrackBg = true };
+    readonly PillButton chHomeLink = new PillButton("主页链接", PillStyle.SegmentIdle, 26) { Radius = UiTheme.S(6), UseSegmentTrackBg = true };
+    readonly PillButton chUsername = new PillButton("用户名", PillStyle.SegmentIdle, 26) { Radius = UiTheme.S(6), UseSegmentTrackBg = true };
     readonly Label inputHint = LabelFor("可直接粘贴含数字贴吧 ID 的文本，自动提取数字", 8.5f, false, UiTheme.Muted);
     readonly Label status = LabelFor("就绪 — 输入贴吧主页、贴吧 ID 或用户名即可开始极速采集", 9.5f, false, UiTheme.InkSoft);
     readonly Label total = Metric(UiTheme.Ink);
@@ -476,6 +399,25 @@ internal sealed class DeskWindow : Form
     readonly Panel busyRail = new Panel { Dock = DockStyle.Top, Height = Math.Max(2, UiTheme.S(2)), BackColor = UiTheme.Border };
     readonly System.Windows.Forms.Timer pulseTimer = new System.Windows.Forms.Timer { Interval = 36 };
     readonly List<string[]> data = new List<string[]>();
+    readonly List<Label> inkLabels = new List<Label>();
+    readonly List<Label> softLabels = new List<Label>();
+    readonly List<Label> mutedLabels = new List<Label>();
+    readonly List<Label> faintLabels = new List<Label>();
+    readonly List<LinkLabel> linkLabels = new List<LinkLabel>();
+    readonly List<CardPanel> kpiCards = new List<CardPanel>();
+    readonly List<RoundedInput> roundedInputs = new List<RoundedInput>();
+    Panel topHostRef;
+    Panel footRef;
+    Panel toolbarWrapRef;
+    Panel chTrackRef;
+    Panel segTrackRef;
+    Panel sortWrapRef;
+    Panel comboWrapRef;
+    BadgeLabel neonBadgeRef;
+    BadgeLabel noticeTagRef;
+    Bitmap rawBackdrop;
+    Bitmap frostedBackdrop;
+    Size backdropSize = Size.Empty;
     List<ForumView> groups = new List<ForumView>();
     List<string[]> filtered = new List<string[]>();
     List<ForumView> visibleGroups = new List<ForumView>();
@@ -557,12 +499,153 @@ internal sealed class DeskWindow : Form
 
     void ApplyModernCaption()
     {
-        try {
-            int captionColor = ColorTranslator.ToWin32(UiTheme.Surface);
-            DwmSetWindowAttribute(Handle, 35, ref captionColor, sizeof(int));
-            int textColor = ColorTranslator.ToWin32(UiTheme.Ink);
-            DwmSetWindowAttribute(Handle, 36, ref textColor, sizeof(int));
-        } catch {}
+        UiTheme.ApplyCaptionToForm(this);
+    }
+
+    void EnsureBackdrop(bool force)
+    {
+        Size sz = ClientSize;
+        if (sz.Width < 32 || sz.Height < 32) return;
+        if (!force && rawBackdrop != null && frostedBackdrop != null && backdropSize == sz) return;
+        if (rawBackdrop != null) { rawBackdrop.Dispose(); rawBackdrop = null; }
+        if (frostedBackdrop != null) { frostedBackdrop.Dispose(); frostedBackdrop = null; }
+        backdropSize = sz;
+        UiTheme.BuildBackdropPair(sz, out rawBackdrop, out frostedBackdrop);
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        if (UiTheme.IsDark) {
+            EnsureBackdrop(false);
+            if (rawBackdrop != null) {
+                e.Graphics.DrawImageUnscaled(rawBackdrop, 0, 0);
+                return;
+            }
+        }
+        e.Graphics.Clear(UiTheme.Canvas);
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        if (WindowState != FormWindowState.Minimized && UiTheme.IsDark) {
+            EnsureBackdrop(true);
+            Invalidate(true);
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) {
+            if (rawBackdrop != null) { rawBackdrop.Dispose(); rawBackdrop = null; }
+            if (frostedBackdrop != null) { frostedBackdrop.Dispose(); frostedBackdrop = null; }
+        }
+        base.Dispose(disposing);
+    }
+
+    public bool PaintFrostedBackground(Graphics g, Control child, bool frosted)
+    {
+        if (!UiTheme.IsDark) return false;
+        EnsureBackdrop(false);
+        Bitmap src = frosted ? frostedBackdrop : rawBackdrop;
+        if (src == null || child == null) return false;
+        Point offset = Point.Empty;
+        for (Control c = child; c != null && c != this; c = c.Parent) {
+            offset.X += c.Left;
+            offset.Y += c.Top;
+        }
+        g.DrawImage(src, new Rectangle(0, 0, child.Width, child.Height),
+            new Rectangle(offset.X, offset.Y, child.Width, child.Height), GraphicsUnit.Pixel);
+        return true;
+    }
+
+    void ApplyTheme(ThemeConfig cfg)
+    {
+        UiTheme.Apply(cfg);
+        EnsureBackdrop(true);
+
+        BackColor = UiTheme.Canvas;
+        ForeColor = UiTheme.Ink;
+        if (topHostRef != null) topHostRef.BackColor = UiTheme.IsDark ? Color.Transparent : UiTheme.Surface;
+        if (footRef != null) footRef.BackColor = UiTheme.IsDark ? Color.Transparent : UiTheme.Surface;
+        if (toolbarWrapRef != null) toolbarWrapRef.BackColor = UiTheme.IsDark ? Color.Transparent : UiTheme.Surface;
+        if (chTrackRef != null) chTrackRef.BackColor = UiTheme.IsDark ? Color.Transparent : UiTheme.Surface;
+        if (segTrackRef != null) segTrackRef.BackColor = UiTheme.IsDark ? Color.Transparent : UiTheme.Surface;
+        if (sortWrapRef != null) sortWrapRef.BackColor = UiTheme.IsDark ? Color.Transparent : UiTheme.Surface;
+        if (comboWrapRef != null) comboWrapRef.BackColor = UiTheme.IsDark ? Color.Transparent : UiTheme.Surface;
+
+        if (neonBadgeRef != null) {
+            neonBadgeRef.ForeColor = UiTheme.BrandText;
+            neonBadgeRef.FillColor = UiTheme.BrandTint;
+            neonBadgeRef.BorderColor = UiTheme.BrandBorder;
+        }
+        if (noticeTagRef != null) {
+            noticeTagRef.ForeColor = UiTheme.BrandText;
+            noticeTagRef.FillColor = UiTheme.IsDark ? UiTheme.BrandTint : UiTheme.Surface;
+            noticeTagRef.BorderColor = UiTheme.BrandBorder;
+        }
+
+        foreach (var l in inkLabels) l.ForeColor = UiTheme.Ink;
+        foreach (var l in softLabels) l.ForeColor = UiTheme.InkSoft;
+        foreach (var l in mutedLabels) l.ForeColor = UiTheme.Muted;
+        foreach (var l in faintLabels) l.ForeColor = UiTheme.Faint;
+        foreach (var lnk in linkLabels) {
+            lnk.LinkColor = UiTheme.BrandText;
+            lnk.ActiveLinkColor = UiTheme.Brand;
+            lnk.VisitedLinkColor = UiTheme.BrandText;
+        }
+
+        total.ForeColor = UiTheme.Ink;
+        forums.ForeColor = UiTheme.Ink;
+        found.ForeColor = UiTheme.Emerald;
+        rateBadge.ForeColor = UiTheme.Emerald;
+        int missNum = data.Count - groups.Sum(g => g.Graded);
+        missing.ForeColor = missNum > 0 ? UiTheme.Amber : UiTheme.Faint;
+
+        if (kpiCards.Count == 4) {
+            kpiCards[0].AccentStrip = UiTheme.Brand;
+            kpiCards[1].AccentStrip = UiTheme.BrandCyan;
+            kpiCards[2].AccentStrip = UiTheme.Emerald;
+            kpiCards[3].AccentStrip = UiTheme.Amber;
+        }
+
+        grades.ForeColor = UiTheme.InkSoft;
+        grades.BackColor = Color.Transparent;
+        onlyMissing.ForeColor = UiTheme.InkSoft;
+        onlyMissing.BackColor = Color.Transparent;
+
+        foreach (var ri in roundedInputs) ri.SyncTheme();
+
+        sortBox.BackColor = UiTheme.IsDark ? UiTheme.SurfaceAlt : UiTheme.Surface;
+        sortBox.ForeColor = UiTheme.Ink;
+        forum.BackColor = UiTheme.IsDark ? UiTheme.SurfaceAlt : UiTheme.Surface;
+        forum.ForeColor = UiTheme.Ink;
+
+        resultHost.BackColor = UiTheme.Surface;
+        empty.BackColor = UiTheme.Surface;
+        empty.ForeColor = UiTheme.Muted;
+        busyRail.BackColor = UiTheme.Border;
+
+        table.BackgroundColor = UiTheme.Surface;
+        table.GridColor = UiTheme.Divider;
+        table.ColumnHeadersDefaultCellStyle.BackColor = UiTheme.SurfaceAlt;
+        table.ColumnHeadersDefaultCellStyle.ForeColor = UiTheme.Muted;
+        table.DefaultCellStyle.ForeColor = UiTheme.Ink;
+        table.DefaultCellStyle.BackColor = UiTheme.Surface;
+        table.DefaultCellStyle.SelectionBackColor = UiTheme.SurfaceSelect;
+        table.DefaultCellStyle.SelectionForeColor = UiTheme.Ink;
+        table.AlternatingRowsDefaultCellStyle.BackColor = UiTheme.TableRowAlt;
+
+        UpdateChannelHint();
+        ApplyModernCaption();
+        Invalidate(true);
+    }
+
+    void ShowThemeDialog()
+    {
+        using (var dlg = new ThemeSettingsDialog(UiTheme.Current, cfg => ApplyTheme(cfg))) {
+            dlg.ShowDialog(this);
+        }
     }
 
     static void EnableDoubleBuffer(Control c)
@@ -573,6 +656,7 @@ internal sealed class DeskWindow : Form
 
     public DeskWindow()
     {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         Text = "贴吧回复工作台 · 氖猫优化版";
         Font = UiTheme.Face(9.5f, false);
         ForeColor = UiTheme.Ink;
@@ -595,8 +679,18 @@ internal sealed class DeskWindow : Form
         Controls.Add(root);
 
         // === Top Header ===
-        var topHost = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.Surface, Margin = new Padding(0) };
+        var topHost = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Margin = new Padding(0) };
+        EnableDoubleBuffer(topHost);
+        topHostRef = topHost;
         topHost.Paint += (s, e) => {
+            if (UiTheme.IsDark) {
+                PaintFrostedBackground(e.Graphics, topHost, true);
+                using (var b = new SolidBrush(Color.FromArgb(45, 0, 0, 0))) {
+                    e.Graphics.FillRectangle(b, 0, 0, topHost.Width, topHost.Height);
+                }
+            } else {
+                e.Graphics.Clear(UiTheme.Surface);
+            }
             using (var pen = new Pen(UiTheme.Border, 1f))
                 e.Graphics.DrawLine(pen, 0, topHost.Height - 1, topHost.Width, topHost.Height - 1);
         };
@@ -620,23 +714,29 @@ internal sealed class DeskWindow : Form
         titleLine.Margin = UiTheme.Pad(0, 0, 0, 3);
         var nameLabel = LabelFor("贴吧回复工作台", 13.5f, true, UiTheme.Ink);
         nameLabel.Margin = UiTheme.Pad(0, 0, 10, 0);
-        var neonBadge = new BadgeLabel("氖猫优化版", UiTheme.Brand, UiTheme.BrandTint, UiTheme.BrandBorder);
+        inkLabels.Add(nameLabel);
+        var neonBadge = new BadgeLabel("氖猫优化版", UiTheme.BrandText, UiTheme.BrandTint, UiTheme.BrandBorder);
         neonBadge.Anchor = AnchorStyles.Left;
+        neonBadgeRef = neonBadge;
         titleLine.Controls.Add(nameLabel);
         titleLine.Controls.Add(neonBadge);
 
         var subLabel = LabelFor("免费开源 · 同吧等级极速复用 · 公开原帖核验 · Excel 工作簿导出", 8.5f, false, UiTheme.Muted);
+        mutedLabels.Add(subLabel);
         titleStack.Controls.Add(titleLine, 0, 0);
         titleStack.Controls.Add(subLabel, 0, 1);
         brandRow.Controls.Add(titleStack);
 
         var topActions = Flow();
         topActions.Anchor = AnchorStyles.Right;
+        themeBtn.Margin = UiTheme.Pad(0, 0, 10, 0);
+        themeBtn.FitWidth(88);
         noticeBtn.Margin = UiTheme.Pad(0, 0, 10, 0);
-        noticeBtn.FitWidth(94);
+        noticeBtn.FitWidth(88);
         import.Margin = UiTheme.Pad(0, 0, 10, 0);
-        import.FitWidth(94);
-        enrich.FitWidth(128);
+        import.FitWidth(88);
+        enrich.FitWidth(124);
+        topActions.Controls.Add(themeBtn);
         topActions.Controls.Add(noticeBtn);
         topActions.Controls.Add(import);
         topActions.Controls.Add(enrich);
@@ -657,32 +757,36 @@ internal sealed class DeskWindow : Form
 
         // --- Free & Anti-Scam Notice Strip ---
         var noticeBar = new CardPanel {
-            Dock = DockStyle.Fill, FillColor = UiTheme.BrandTint, BorderColor = UiTheme.BrandBorder,
+            Dock = DockStyle.Fill, IsNoticeTint = true,
             Radius = UiTheme.S(10), Margin = UiTheme.Pad(0, 0, 0, 10), Padding = UiTheme.Pad(14, 0, 14, 0)
         };
         var noticeLayout = MakeLayout(4, 0, 100, 0, 0);
-        var noticeTag = new BadgeLabel("免费开源 · 谨防受骗", UiTheme.Brand, UiTheme.Surface, UiTheme.BrandBorder);
+        var noticeTag = new BadgeLabel("免费开源 · 谨防受骗", UiTheme.BrandText, UiTheme.IsDark ? UiTheme.BrandTint : UiTheme.Surface, UiTheme.BrandBorder);
         noticeTag.Anchor = AnchorStyles.Left;
         noticeTag.Margin = UiTheme.Pad(0, 0, 10, 0);
+        noticeTagRef = noticeTag;
         var noticeMsg = LabelFor("付费购买请立即退款举报；仅限公开数据备份学习，严禁开盒/人肉/网暴等违法行为 · 官方开源：", 8.5f, false, UiTheme.InkSoft);
         noticeMsg.AutoEllipsis = true;
         noticeMsg.AutoSize = false;
         noticeMsg.Dock = DockStyle.Fill;
         noticeMsg.TextAlign = ContentAlignment.MiddleLeft;
+        softLabels.Add(noticeMsg);
         var repoLink = new LinkLabel {
             Text = RepoUrl, Font = UiTheme.Face(8.5f, true), AutoSize = true,
-            LinkColor = UiTheme.Brand, ActiveLinkColor = UiTheme.BrandDown, VisitedLinkColor = UiTheme.Brand,
+            LinkColor = UiTheme.BrandText, ActiveLinkColor = UiTheme.Brand, VisitedLinkColor = UiTheme.BrandText,
             LinkBehavior = LinkBehavior.HoverUnderline, Anchor = AnchorStyles.Left,
             Margin = UiTheme.Pad(6, 0, 10, 0), BackColor = Color.Transparent, Cursor = Cursors.Hand
         };
         repoLink.LinkClicked += (s, e) => OpenRepoUrl();
+        linkLabels.Add(repoLink);
         var moreNotice = new LinkLabel {
             Text = "完整声明", Font = UiTheme.Face(8.5f, true), AutoSize = true,
-            LinkColor = UiTheme.Brand, ActiveLinkColor = UiTheme.BrandDown, VisitedLinkColor = UiTheme.Brand,
+            LinkColor = UiTheme.BrandText, ActiveLinkColor = UiTheme.Brand, VisitedLinkColor = UiTheme.BrandText,
             LinkBehavior = LinkBehavior.HoverUnderline, Anchor = AnchorStyles.Right,
             Margin = new Padding(0), BackColor = Color.Transparent, Cursor = Cursors.Hand
         };
         moreNotice.LinkClicked += (s, e) => ShowNoticeDialog();
+        linkLabels.Add(moreNotice);
         noticeLayout.Controls.Add(noticeTag, 0, 0);
         noticeLayout.Controls.Add(noticeMsg, 1, 0);
         noticeLayout.Controls.Add(repoLink, 2, 0);
@@ -702,6 +806,7 @@ internal sealed class DeskWindow : Form
         collectHeader.Margin = UiTheme.Pad(0, 0, 0, 8);
         var targetTitle = LabelFor("目标账号", 9.5f, true, UiTheme.Ink);
         targetTitle.Margin = UiTheme.Pad(0, 0, 10, 0);
+        inkLabels.Add(targetTitle);
         collectHeader.Controls.Add(targetTitle, 0, 0);
 
         chTiebaId.Font = UiTheme.Face(8.5f, true);
@@ -720,19 +825,22 @@ internal sealed class DeskWindow : Form
         int chTrackW = chTiebaId.Width + chHomeLink.Width + chUsername.Width + chPad * 2 + chGap * 2;
         var chTrack = new Panel {
             Height = chH, Width = chTrackW,
-            Margin = UiTheme.Pad(0, 0, 12, 0), BackColor = UiTheme.Surface, Anchor = AnchorStyles.Left
+            Margin = UiTheme.Pad(0, 0, 12, 0), BackColor = Color.Transparent, Anchor = AnchorStyles.Left
         };
+        EnableDoubleBuffer(chTrack);
+        chTrackRef = chTrack;
         chTrack.Paint += (s, e) => {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            e.Graphics.Clear(UiTheme.Surface);
-            using (var path = UiTheme.RoundRect(new RectangleF(0.5f, 0.5f, chTrack.Width - 1.5f, chTrack.Height - 1.5f), UiTheme.Sf(8f)))
-            using (var brush = new SolidBrush(UiTheme.SegmentTrack)) {
-                e.Graphics.FillPath(brush, path);
+            if (!(UiTheme.IsDark && PaintFrostedBackground(e.Graphics, chTrack, true))) {
+                e.Graphics.Clear(UiTheme.Surface);
+            }
+            using (var path = UiTheme.RoundRect(new RectangleF(0.5f, 0.5f, chTrack.Width - 1.5f, chTrack.Height - 1.5f), UiTheme.Sf(8f))) {
+                using (var brush = new SolidBrush(UiTheme.SegmentTrack)) e.Graphics.FillPath(brush, path);
+                if (UiTheme.IsDark) {
+                    using (var pen = new Pen(UiTheme.Border, 1f)) e.Graphics.DrawPath(pen, path);
+                }
             }
         };
-        chTiebaId.CanvasOverride = UiTheme.SegmentTrack;
-        chHomeLink.CanvasOverride = UiTheme.SegmentTrack;
-        chUsername.CanvasOverride = UiTheme.SegmentTrack;
         int cx = chPad;
         chTiebaId.SetBounds(cx, chPad, chTiebaId.Width, chBtnH); cx += chTiebaId.Width + chGap;
         chHomeLink.SetBounds(cx, chPad, chHomeLink.Width, chBtnH); cx += chHomeLink.Width + chGap;
@@ -752,6 +860,7 @@ internal sealed class DeskWindow : Form
         collect.SetColumnSpan(collectHeader, 4);
 
         var targetWrap = new RoundedInput(target, 36, 9.8f);
+        roundedInputs.Add(targetWrap);
         targetWrap.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         targetWrap.Margin = UiTheme.Pad(0, 2, 14, 0);
         target.AccessibleName = "贴吧主页、贴吧 ID 或用户名";
@@ -759,7 +868,7 @@ internal sealed class DeskWindow : Form
         grades.Anchor = AnchorStyles.Left;
         grades.Font = UiTheme.Face(9.2f, false);
         grades.ForeColor = UiTheme.InkSoft;
-        grades.BackColor = UiTheme.Surface;
+        grades.BackColor = Color.Transparent;
         grades.Margin = UiTheme.Pad(0, 2, 14, 0);
 
         start.Anchor = AnchorStyles.Left;
@@ -790,6 +899,7 @@ internal sealed class DeskWindow : Form
                 Padding = UiTheme.Pad(16, 12, 14, 10),
                 Margin = UiTheme.Pad(i == 0 ? 0 : 6, 0, i == 3 ? 0 : 6, 0)
             };
+            kpiCards.Add(card);
             var inner = MakeLayout(1, 100);
             RowAuto(inner);
             RowHeight(inner, 0);
@@ -799,13 +909,16 @@ internal sealed class DeskWindow : Form
                 capRow.AutoSize = true;
                 capRow.Dock = DockStyle.Top;
                 capRow.Margin = UiTheme.Pad(0, 0, 0, 4);
-                capRow.Controls.Add(LabelFor(labels[i], 9f, false, UiTheme.Muted), 0, 0);
+                var cap = LabelFor(labels[i], 9f, false, UiTheme.Muted);
+                mutedLabels.Add(cap);
+                capRow.Controls.Add(cap, 0, 0);
                 rateBadge.Anchor = AnchorStyles.Right;
                 capRow.Controls.Add(rateBadge, 1, 0);
                 inner.Controls.Add(capRow, 0, 0);
             } else {
                 var cap = LabelFor(labels[i], 9f, false, UiTheme.Muted);
                 cap.Margin = UiTheme.Pad(0, 0, 0, 4);
+                mutedLabels.Add(cap);
                 inner.Controls.Add(cap, 0, 0);
             }
             inner.Controls.Add(numbers[i], 0, 1);
@@ -821,7 +934,9 @@ internal sealed class DeskWindow : Form
         RowHeight(dataLayout, 0);
 
         // Integrated Toolbar inside dataCard
-        var toolbarWrap = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.Surface, Padding = UiTheme.Pad(16, 10, 16, 10) };
+        var toolbarWrap = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Padding = UiTheme.Pad(16, 10, 16, 10) };
+        EnableDoubleBuffer(toolbarWrap);
+        toolbarWrapRef = toolbarWrap;
         toolbarWrap.Paint += (s, e) => {
             using (var pen = new Pen(UiTheme.Border, 1f))
                 e.Graphics.DrawLine(pen, 0, toolbarWrap.Height - 1, toolbarWrap.Width, toolbarWrap.Height - 1);
@@ -840,18 +955,22 @@ internal sealed class DeskWindow : Form
         int tabH = segH - segPad * 2;
         var segTrack = new Panel {
             Height = segH, Width = tabW * 2 + segPad * 2 + segGap,
-            Margin = UiTheme.Pad(0, 0, 14, 0), BackColor = UiTheme.Surface, Anchor = AnchorStyles.Left
+            Margin = UiTheme.Pad(0, 0, 14, 0), BackColor = Color.Transparent, Anchor = AnchorStyles.Left
         };
+        EnableDoubleBuffer(segTrack);
+        segTrackRef = segTrack;
         segTrack.Paint += (s, e) => {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            e.Graphics.Clear(UiTheme.Surface);
-            using (var path = UiTheme.RoundRect(new RectangleF(0.5f, 0.5f, segTrack.Width - 1.5f, segTrack.Height - 1.5f), UiTheme.Sf(9f)))
-            using (var brush = new SolidBrush(UiTheme.SegmentTrack)) {
-                e.Graphics.FillPath(brush, path);
+            if (!(UiTheme.IsDark && PaintFrostedBackground(e.Graphics, segTrack, true))) {
+                e.Graphics.Clear(UiTheme.Surface);
+            }
+            using (var path = UiTheme.RoundRect(new RectangleF(0.5f, 0.5f, segTrack.Width - 1.5f, segTrack.Height - 1.5f), UiTheme.Sf(9f))) {
+                using (var brush = new SolidBrush(UiTheme.SegmentTrack)) e.Graphics.FillPath(brush, path);
+                if (UiTheme.IsDark) {
+                    using (var pen = new Pen(UiTheme.Border, 1f)) e.Graphics.DrawPath(pen, path);
+                }
             }
         };
-        byForum.CanvasOverride = UiTheme.SegmentTrack;
-        byPost.CanvasOverride = UiTheme.SegmentTrack;
         byForum.SetBounds(segPad, segPad, tabW, tabH);
         byPost.SetBounds(segPad + tabW + segGap, segPad, tabW, tabH);
         segTrack.Controls.Add(byForum);
@@ -860,6 +979,7 @@ internal sealed class DeskWindow : Form
 
         // Search input
         var searchWrap = new RoundedInput(search, 36, 9.5f);
+        roundedInputs.Add(searchWrap);
         searchWrap.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         searchWrap.Margin = UiTheme.Pad(0, 0, 10, 0);
         search.AccessibleName = "搜索结果";
@@ -868,18 +988,22 @@ internal sealed class DeskWindow : Form
         // Sort mode dropdown (controls both forum summary and Excel export order)
         var sortWrap = new Panel {
             Width = UiTheme.S(126), Height = UiTheme.S(36),
-            Anchor = AnchorStyles.Left, Margin = UiTheme.Pad(0, 0, 10, 0), BackColor = UiTheme.Surface
+            Anchor = AnchorStyles.Left, Margin = UiTheme.Pad(0, 0, 10, 0), BackColor = Color.Transparent
         };
+        EnableDoubleBuffer(sortWrap);
+        sortWrapRef = sortWrap;
         sortWrap.Paint += (s, e) => {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            e.Graphics.Clear(UiTheme.Surface);
+            if (!(UiTheme.IsDark && PaintFrostedBackground(e.Graphics, sortWrap, true))) {
+                e.Graphics.Clear(UiTheme.Surface);
+            }
             using (var path = UiTheme.RoundRect(new RectangleF(0.5f, 0.5f, sortWrap.Width - 1.5f, sortWrap.Height - 1.5f), UiTheme.Sf(8f))) {
-                using (var fill = new SolidBrush(UiTheme.Surface)) e.Graphics.FillPath(fill, path);
+                using (var fill = new SolidBrush(UiTheme.IsDark ? UiTheme.SurfaceAlt : UiTheme.Surface)) e.Graphics.FillPath(fill, path);
                 using (var pen = new Pen(UiTheme.BorderStrong, 1f)) e.Graphics.DrawPath(pen, path);
             }
         };
         sortBox.Font = UiTheme.Face(9.2f, false);
-        sortBox.BackColor = UiTheme.Surface;
+        sortBox.BackColor = UiTheme.IsDark ? UiTheme.SurfaceAlt : UiTheme.Surface;
         sortBox.ForeColor = UiTheme.Ink;
         sortBox.AccessibleName = "排序方式";
         sortBox.Items.Add("按吧等级排序");
@@ -899,18 +1023,22 @@ internal sealed class DeskWindow : Form
         // Forum filter dropdown inside sleek rounded frame (vertically centered at any DPI)
         var comboWrap = new Panel {
             Width = UiTheme.S(152), Height = UiTheme.S(36),
-            Anchor = AnchorStyles.Left, Margin = UiTheme.Pad(0, 0, 10, 0), BackColor = UiTheme.Surface
+            Anchor = AnchorStyles.Left, Margin = UiTheme.Pad(0, 0, 10, 0), BackColor = Color.Transparent
         };
+        EnableDoubleBuffer(comboWrap);
+        comboWrapRef = comboWrap;
         comboWrap.Paint += (s, e) => {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            e.Graphics.Clear(UiTheme.Surface);
+            if (!(UiTheme.IsDark && PaintFrostedBackground(e.Graphics, comboWrap, true))) {
+                e.Graphics.Clear(UiTheme.Surface);
+            }
             using (var path = UiTheme.RoundRect(new RectangleF(0.5f, 0.5f, comboWrap.Width - 1.5f, comboWrap.Height - 1.5f), UiTheme.Sf(8f))) {
-                using (var fill = new SolidBrush(UiTheme.Surface)) e.Graphics.FillPath(fill, path);
+                using (var fill = new SolidBrush(UiTheme.IsDark ? UiTheme.SurfaceAlt : UiTheme.Surface)) e.Graphics.FillPath(fill, path);
                 using (var pen = new Pen(UiTheme.BorderStrong, 1f)) e.Graphics.DrawPath(pen, path);
             }
         };
         forum.Font = UiTheme.Face(9.2f, false);
-        forum.BackColor = UiTheme.Surface;
+        forum.BackColor = UiTheme.IsDark ? UiTheme.SurfaceAlt : UiTheme.Surface;
         forum.ForeColor = UiTheme.Ink;
         forum.AccessibleName = "按贴吧筛选";
         Action layoutCombo = () => {
@@ -926,7 +1054,7 @@ internal sealed class DeskWindow : Form
 
         onlyMissing.Font = UiTheme.Face(9f, false);
         onlyMissing.ForeColor = UiTheme.InkSoft;
-        onlyMissing.BackColor = UiTheme.Surface;
+        onlyMissing.BackColor = Color.Transparent;
         onlyMissing.Margin = UiTheme.Pad(2, 0, 12, 0);
         bar.Controls.Add(onlyMissing, 4, 0);
 
@@ -967,7 +1095,7 @@ internal sealed class DeskWindow : Form
         table.DefaultCellStyle.Padding = UiTheme.Pad(12, 0, 8, 0);
         table.DefaultCellStyle.SelectionBackColor = UiTheme.SurfaceSelect;
         table.DefaultCellStyle.SelectionForeColor = UiTheme.Ink;
-        table.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(251, 252, 254);
+        table.AlternatingRowsDefaultCellStyle.BackColor = UiTheme.TableRowAlt;
         table.RowTemplate.Height = UiTheme.S(40);
 
         resultHost.Padding = UiTheme.Pad(0, 0, 0, 4);
@@ -984,7 +1112,19 @@ internal sealed class DeskWindow : Form
         body.Controls.Add(dataCard, 0, 3);
 
         // === Bottom Footer ===
-        var foot = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.Surface, Margin = new Padding(0) };
+        var foot = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Margin = new Padding(0) };
+        EnableDoubleBuffer(foot);
+        footRef = foot;
+        foot.Paint += (s, e) => {
+            if (UiTheme.IsDark) {
+                PaintFrostedBackground(e.Graphics, foot, true);
+                using (var b = new SolidBrush(Color.FromArgb(50, 0, 0, 0))) {
+                    e.Graphics.FillRectangle(b, 0, 0, foot.Width, foot.Height);
+                }
+            } else {
+                e.Graphics.Clear(UiTheme.Surface);
+            }
+        };
         busyRail.Paint += (s, e) => {
             e.Graphics.Clear(UiTheme.Border);
             if (!isBusy) return;
@@ -1011,8 +1151,10 @@ internal sealed class DeskWindow : Form
         status.AutoSize = false;
         status.AutoEllipsis = true;
         status.TextAlign = ContentAlignment.MiddleLeft;
+        softLabels.Add(status);
         var shortcutHint = LabelFor("双击行查看详情 · Enter 打开 · Esc 返回按吧汇总", 8.5f, false, UiTheme.Faint);
         shortcutHint.Anchor = AnchorStyles.Right;
+        faintLabels.Add(shortcutHint);
 
         footInner.Controls.Add(statusDot, 0, 0);
         footInner.Controls.Add(status, 1, 0);
@@ -1022,6 +1164,7 @@ internal sealed class DeskWindow : Form
 
         // === Events ===
         pulseTimer.Tick += (s, e) => { pulsePos += UiTheme.S(14); busyRail.Invalidate(); };
+        themeBtn.Click += (s, e) => ShowThemeDialog();
         noticeBtn.Click += (s, e) => ShowNoticeDialog();
         import.Click += (s, e) => OpenLocal();
         start.Click += async (s, e) => await Collect();
@@ -1280,7 +1423,7 @@ internal sealed class DeskWindow : Form
         bool selected = (e.State & DataGridViewElementStates.Selected) != 0;
         bool hovered = !selected && e.RowIndex == hoverRow;
         Color bg = selected ? UiTheme.SurfaceSelect
-            : (hovered ? UiTheme.SurfaceHover : (e.RowIndex % 2 == 1 ? Color.FromArgb(251, 252, 254) : UiTheme.Surface));
+            : (hovered ? UiTheme.SurfaceHover : (e.RowIndex % 2 == 1 ? UiTheme.TableRowAlt : UiTheme.Surface));
 
         using (var bgBrush = new SolidBrush(bg)) e.Graphics.FillRectangle(bgBrush, e.CellBounds);
         using (var linePen = new Pen(UiTheme.Divider, 1f))
@@ -1327,7 +1470,7 @@ internal sealed class DeskWindow : Form
                 fg = text != "0" ? UiTheme.Amber : UiTheme.Faint;
                 cellFont = UiTheme.Face(9.4f, text != "0");
             } else if (e.ColumnIndex == 4) {
-                fg = text == "—" ? UiTheme.Faint : UiTheme.Brand;
+                fg = text == "—" ? UiTheme.Faint : UiTheme.BrandText;
                 cellFont = UiTheme.Face(9.2f, text != "—");
             } else if (e.ColumnIndex == 5) { fg = UiTheme.Muted; }
         } else {
@@ -1434,8 +1577,9 @@ internal sealed class DeskWindow : Form
             Text = "发言详情", Font = Font, Icon = Icon, AutoScaleMode = AutoScaleMode.None,
             Size = new Size(UiTheme.S(700), UiTheme.S(470)),
             MinimumSize = new Size(UiTheme.S(500), UiTheme.S(360)),
-            StartPosition = FormStartPosition.CenterParent, BackColor = UiTheme.Canvas
+            StartPosition = FormStartPosition.CenterParent, BackColor = UiTheme.Canvas, ForeColor = UiTheme.Ink
         }) {
+            dlg.HandleCreated += (s, e) => UiTheme.ApplyCaptionToForm(dlg);
             var outer = new Panel { Dock = DockStyle.Fill, Padding = UiTheme.Pad(18), BackColor = UiTheme.Canvas };
             var wrap = new CardPanel { Dock = DockStyle.Fill, Padding = UiTheme.Pad(22, 18, 22, 18) };
             var layout = MakeLayout(1, 100);
@@ -1543,8 +1687,9 @@ internal sealed class DeskWindow : Form
             Text = "免费开源与合规使用公告", Font = Font, Icon = Icon, AutoScaleMode = AutoScaleMode.None,
             Size = new Size(UiTheme.S(620), UiTheme.S(460)),
             MinimumSize = new Size(UiTheme.S(520), UiTheme.S(400)),
-            StartPosition = FormStartPosition.CenterParent, BackColor = UiTheme.Canvas
+            StartPosition = FormStartPosition.CenterParent, BackColor = UiTheme.Canvas, ForeColor = UiTheme.Ink
         }) {
+            dlg.HandleCreated += (s, e) => UiTheme.ApplyCaptionToForm(dlg);
             var outer = new Panel { Dock = DockStyle.Fill, Padding = UiTheme.Pad(18), BackColor = UiTheme.Canvas };
             var wrap = new CardPanel { Dock = DockStyle.Fill, Padding = UiTheme.Pad(22, 18, 22, 18) };
             var layout = MakeLayout(1, 100);
@@ -1556,7 +1701,7 @@ internal sealed class DeskWindow : Form
             head.Margin = UiTheme.Pad(0, 0, 0, 10);
             var hTitle = LabelFor("免费开源与合规使用公告", 13.5f, true, UiTheme.Ink);
             hTitle.Margin = UiTheme.Pad(0, 0, 10, 0);
-            var hBadge = new BadgeLabel("完全免费 · 谨防受骗", UiTheme.Brand, UiTheme.BrandTint, UiTheme.BrandBorder);
+            var hBadge = new BadgeLabel("完全免费 · 谨防受骗", UiTheme.BrandText, UiTheme.BrandTint, UiTheme.BrandBorder);
             hBadge.Anchor = AnchorStyles.Left;
             head.Controls.Add(hTitle);
             head.Controls.Add(hBadge);
