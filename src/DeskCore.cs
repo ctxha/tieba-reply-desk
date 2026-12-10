@@ -16,6 +16,8 @@ using System.Web;
 using System.Web.Script.Serialization;
 using Map = System.Collections.Generic.Dictionary<string, object>;
 
+internal enum SearchChannel { TiebaId, HomeLink, Username }
+
 internal static class Feed
 {
     private const string Site = "https://tieba.baidu.com";
@@ -91,6 +93,73 @@ internal static class Feed
         @"^(?:(?:贴吧\s*id|tieba_?u?id)\s*[:：=]?\s*|id\s*[:：=\s]\s*)(\d{4,15})$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex PureDigitsRegex = new Regex(@"^\d{4,15}$", RegexOptions.CultureInvariant);
+    private static readonly Regex LabeledTiebaIdRegex = new Regex(
+        @"(?:贴吧\s*id|tieba_?u?id|\bid)\s*[:：=#]?\s*([0-9][0-9\s\-]{3,22})",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex DigitRunsRegex = new Regex(@"\d+", RegexOptions.CultureInvariant);
+    private static readonly Regex EmbeddedHomeUrlRegex = new Regex(
+        @"(?:https?://)?tieba\.baidu\.com/home/main[^\s""'<>，。；、]*",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex EmbeddedPortraitRegex = new Regex(
+        @"tb\.1\.[A-Za-z0-9._-]+",
+        RegexOptions.CultureInvariant);
+
+    internal static string ExtractTiebaIdDigits(string input)
+    {
+        if (String.IsNullOrWhiteSpace(input)) return "";
+        string trimmed = input.Trim();
+        if (Regex.IsMatch(trimmed, @"^[\d\s\-]+$")) {
+            string joined = Regex.Replace(trimmed, @"\D+", "");
+            if (joined.Length >= 4 && joined.Length <= 15) return joined;
+        }
+        var labeled = LabeledTiebaIdRegex.Match(trimmed);
+        if (labeled.Success) {
+            string d = Regex.Replace(labeled.Groups[1].Value, @"\D+", "");
+            if (d.Length >= 4 && d.Length <= 15) return d;
+        }
+        string best = "";
+        foreach (Match m in DigitRunsRegex.Matches(trimmed)) {
+            string run = m.Value;
+            if (run.Length >= 4 && run.Length <= 15 && run.Length > best.Length) {
+                best = run;
+            }
+        }
+        if (best.Length > 0) return best;
+        string allDigits = Regex.Replace(trimmed, @"\D+", "");
+        if (allDigits.Length >= 4 && allDigits.Length <= 15) return allDigits;
+        return "";
+    }
+
+    internal static string[] Target(string input, SearchChannel channel)
+    {
+        string raw = (input ?? "").Trim();
+        if (channel == SearchChannel.TiebaId) {
+            if (raw.Length > 50) raw = raw.Substring(0, 50);
+            string digits = ExtractTiebaIdDigits(raw);
+            if (digits.Length == 0)
+                throw new ArgumentException("未能从输入内容中提取到有效的数字贴吧 ID（4～15 位数字）。");
+            return new[] { "tieba_uid_strict", digits };
+        }
+        if (channel == SearchChannel.Username) {
+            if (String.IsNullOrWhiteSpace(raw) || raw.Length > 250 || raw.Any(Char.IsControl))
+                throw new ArgumentException("请输入有效的百度用户名。");
+            return new[] { "un", raw };
+        }
+        // SearchChannel.HomeLink
+        if (String.IsNullOrWhiteSpace(raw))
+            throw new ArgumentException("请粘贴贴吧个人主页链接或 tb. 开头 portrait。");
+        var urlMatch = EmbeddedHomeUrlRegex.Match(raw);
+        if (urlMatch.Success) {
+            string found = urlMatch.Value;
+            if (!found.Contains("://")) found = "https://" + found;
+            return Target(found);
+        }
+        var pMatch = EmbeddedPortraitRegex.Match(raw);
+        if (pMatch.Success) {
+            return new[] { "id", Portrait(pMatch.Value) };
+        }
+        throw new ArgumentException("未识别到贴吧个人主页链接（tieba.baidu.com/home/main...）或 tb. 开头 portrait。");
+    }
 
     internal static string[] Target(string input)
     {
@@ -190,7 +259,8 @@ internal static class Feed
     {
         if (target[0] == "id" && target[1].StartsWith("tb.", StringComparison.Ordinal)) return Portrait(target[1]);
         string lookupKey = target[0];
-        if (lookupKey == "tieba_uid") {
+        if (lookupKey == "tieba_uid" || lookupKey == "tieba_uid_strict") {
+            bool strictTiebaId = lookupKey == "tieba_uid_strict";
             try {
                 byte[] raw = await PostProto("/c/u/user/getUserByTiebaUid", 309702,
                     ProtoFields.TiebaUidRequest(target[1]), token).ConfigureAwait(false);
@@ -215,6 +285,9 @@ internal static class Feed
             }
             catch (HttpRequestException) {}
             catch (InvalidDataException) {}
+            if (strictTiebaId) {
+                throw new IOException("未找到贴吧 ID「" + target[1] + "」对应的账号，请核对数字是否正确（如查询纯数字用户名请切换到「用户名」渠道）。");
+            }
             // Fall back to Baidu username lookup if the digits were actually a numeric username.
             lookupKey = "un";
         }

@@ -459,6 +459,10 @@ internal sealed class DeskWindow : Form
     readonly PillButton excel = new PillButton("导出 Excel", PillStyle.Success, 36);
     readonly PillButton byForum = new PillButton("按吧汇总", PillStyle.SegmentActive, 30) { Radius = UiTheme.S(7) };
     readonly PillButton byPost = new PillButton("发言明细", PillStyle.SegmentIdle, 30) { Radius = UiTheme.S(7) };
+    readonly PillButton chTiebaId = new PillButton("贴吧 ID", PillStyle.SegmentActive, 26) { Radius = UiTheme.S(6) };
+    readonly PillButton chHomeLink = new PillButton("主页链接", PillStyle.SegmentIdle, 26) { Radius = UiTheme.S(6) };
+    readonly PillButton chUsername = new PillButton("用户名", PillStyle.SegmentIdle, 26) { Radius = UiTheme.S(6) };
+    readonly Label inputHint = LabelFor("可直接粘贴含数字贴吧 ID 的文本，自动提取数字", 8.5f, false, UiTheme.Muted);
     readonly Label status = LabelFor("就绪 — 输入贴吧主页、贴吧 ID 或用户名即可开始极速采集", 9.5f, false, UiTheme.InkSoft);
     readonly Label total = Metric(UiTheme.Ink);
     readonly Label forums = Metric(UiTheme.Ink);
@@ -476,6 +480,7 @@ internal sealed class DeskWindow : Form
     List<string[]> filtered = new List<string[]>();
     List<ForumView> visibleGroups = new List<ForumView>();
     bool detail, refreshing, closeAfterCancel, isBusy;
+    SearchChannel searchChannel = SearchChannel.TiebaId;
     ForumSortMode sortMode = ForumSortMode.ByLevel;
     bool hasSavedForumPos;
     int savedForumTopRow = -1;
@@ -645,7 +650,7 @@ internal sealed class DeskWindow : Form
         var body = MakeLayout(1, 100);
         body.Padding = UiTheme.Pad(22, 12, 22, 12);
         RowHeight(body, 46);
-        RowHeight(body, 110);
+        RowHeight(body, 118);
         RowHeight(body, 104);
         RowHeight(body, 0);
         root.Controls.Add(body, 0, 1);
@@ -691,14 +696,58 @@ internal sealed class DeskWindow : Form
         RowAuto(collect);
         RowHeight(collect, 0);
 
-        var collectHeader = MakeLayout(2, 0, 100);
+        var collectHeader = MakeLayout(3, 0, 0, 100);
         collectHeader.AutoSize = true;
         collectHeader.Dock = DockStyle.Top;
-        collectHeader.Margin = UiTheme.Pad(0, 0, 0, 6);
-        collectHeader.Controls.Add(LabelFor("目标账号", 9.5f, true, UiTheme.Ink), 0, 0);
-        var inputHint = LabelFor("支持个人主页链接、数字贴吧 ID、tb. 开头 portrait 或百度用户名", 8.5f, false, UiTheme.Faint);
-        inputHint.Margin = UiTheme.Pad(10, 1, 0, 0);
-        collectHeader.Controls.Add(inputHint, 1, 0);
+        collectHeader.Margin = UiTheme.Pad(0, 0, 0, 8);
+        var targetTitle = LabelFor("目标账号", 9.5f, true, UiTheme.Ink);
+        targetTitle.Margin = UiTheme.Pad(0, 0, 10, 0);
+        collectHeader.Controls.Add(targetTitle, 0, 0);
+
+        chTiebaId.Font = UiTheme.Face(8.5f, true);
+        chHomeLink.Font = UiTheme.Face(8.5f, true);
+        chUsername.Font = UiTheme.Face(8.5f, true);
+        chTiebaId.Padding = UiTheme.Pad(10, 0, 10, 0);
+        chHomeLink.Padding = UiTheme.Pad(10, 0, 10, 0);
+        chUsername.Padding = UiTheme.Pad(10, 0, 10, 0);
+        chTiebaId.FitWidth(66);
+        chHomeLink.FitWidth(72);
+        chUsername.FitWidth(62);
+        int chPad = UiTheme.S(2);
+        int chGap = UiTheme.S(2);
+        int chH = UiTheme.S(30);
+        int chBtnH = chH - chPad * 2;
+        int chTrackW = chTiebaId.Width + chHomeLink.Width + chUsername.Width + chPad * 2 + chGap * 2;
+        var chTrack = new Panel {
+            Height = chH, Width = chTrackW,
+            Margin = UiTheme.Pad(0, 0, 12, 0), BackColor = UiTheme.Surface, Anchor = AnchorStyles.Left
+        };
+        chTrack.Paint += (s, e) => {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            e.Graphics.Clear(UiTheme.Surface);
+            using (var path = UiTheme.RoundRect(new RectangleF(0.5f, 0.5f, chTrack.Width - 1.5f, chTrack.Height - 1.5f), UiTheme.Sf(8f)))
+            using (var brush = new SolidBrush(UiTheme.SegmentTrack)) {
+                e.Graphics.FillPath(brush, path);
+            }
+        };
+        chTiebaId.CanvasOverride = UiTheme.SegmentTrack;
+        chHomeLink.CanvasOverride = UiTheme.SegmentTrack;
+        chUsername.CanvasOverride = UiTheme.SegmentTrack;
+        int cx = chPad;
+        chTiebaId.SetBounds(cx, chPad, chTiebaId.Width, chBtnH); cx += chTiebaId.Width + chGap;
+        chHomeLink.SetBounds(cx, chPad, chHomeLink.Width, chBtnH); cx += chHomeLink.Width + chGap;
+        chUsername.SetBounds(cx, chPad, chUsername.Width, chBtnH);
+        chTrack.Controls.Add(chTiebaId);
+        chTrack.Controls.Add(chHomeLink);
+        chTrack.Controls.Add(chUsername);
+        collectHeader.Controls.Add(chTrack, 1, 0);
+
+        inputHint.Margin = UiTheme.Pad(0, 1, 0, 0);
+        inputHint.AutoEllipsis = true;
+        inputHint.AutoSize = false;
+        inputHint.Dock = DockStyle.Fill;
+        inputHint.TextAlign = ContentAlignment.MiddleLeft;
+        collectHeader.Controls.Add(inputHint, 2, 0);
         collect.Controls.Add(collectHeader, 0, 0);
         collect.SetColumnSpan(collectHeader, 4);
 
@@ -984,6 +1033,10 @@ internal sealed class DeskWindow : Form
             if (!detail) SaveForumScroll(-1);
             Switch(true);
         };
+        chTiebaId.Click += (s, e) => SetSearchChannel(SearchChannel.TiebaId);
+        chHomeLink.Click += (s, e) => SetSearchChannel(SearchChannel.HomeLink);
+        chUsername.Click += (s, e) => SetSearchChannel(SearchChannel.Username);
+        target.TextChanged += (s, e) => UpdateChannelHint();
         sortBox.SelectedIndexChanged += (s, e) => {
             if (refreshing) return;
             var next = sortBox.SelectedIndex == 1 ? ForumSortMode.ByCount : ForumSortMode.ByLevel;
@@ -1051,7 +1104,7 @@ internal sealed class DeskWindow : Form
         Shown += (s, e) => {
             layoutSortCombo();
             layoutCombo();
-            Cue(target, "粘贴个人主页链接、贴吧 ID（数字）或输入百度用户名");
+            SetSearchChannel(searchChannel);
             Cue(search, "搜索吧名、帖子标题或发言内容");
         };
 
@@ -1064,6 +1117,7 @@ internal sealed class DeskWindow : Form
     {
         isBusy = on;
         start.Enabled = import.Enabled = enrich.Enabled = target.Enabled = grades.Enabled = !on;
+        chTiebaId.Enabled = chHomeLink.Enabled = chUsername.Enabled = !on;
         stop.Enabled = on;
         excel.Enabled = !on && data.Count > 0;
         if (on) {
@@ -1076,6 +1130,48 @@ internal sealed class DeskWindow : Form
         }
         statusDot.Invalidate();
         busyRail.Invalidate();
+    }
+
+    void SetSearchChannel(SearchChannel next)
+    {
+        searchChannel = next;
+        chTiebaId.SetStyleKind(next == SearchChannel.TiebaId ? PillStyle.SegmentActive : PillStyle.SegmentIdle);
+        chHomeLink.SetStyleKind(next == SearchChannel.HomeLink ? PillStyle.SegmentActive : PillStyle.SegmentIdle);
+        chUsername.SetStyleKind(next == SearchChannel.Username ? PillStyle.SegmentActive : PillStyle.SegmentIdle);
+        target.MaxLength = next == SearchChannel.TiebaId ? 50 : (next == SearchChannel.Username ? 60 : 300);
+        if (target.Text.Length > target.MaxLength) {
+            target.Text = target.Text.Substring(0, target.MaxLength);
+        }
+        if (target.IsHandleCreated) {
+            string cueText = next == SearchChannel.TiebaId
+                ? "直接粘贴含数字贴吧 ID 的文本（自动提取数字，限 50 字）"
+                : (next == SearchChannel.HomeLink
+                    ? "粘贴贴吧个人主页链接或 tb. 开头 portrait（支持带文案）"
+                    : "输入百度用户名（精确匹配，支持纯数字用户名）");
+            Cue(target, cueText);
+        }
+        UpdateChannelHint();
+    }
+
+    void UpdateChannelHint()
+    {
+        if (searchChannel == SearchChannel.TiebaId) {
+            string digits = Feed.ExtractTiebaIdDigits(target.Text);
+            string counter = " (" + target.Text.Length + "/50)";
+            if (digits.Length > 0) {
+                inputHint.Text = "将自动提取贴吧 ID：" + digits + counter;
+                inputHint.ForeColor = UiTheme.Emerald;
+            } else {
+                inputHint.Text = "粘贴含数字贴吧 ID 的文本自动提取数字" + counter;
+                inputHint.ForeColor = UiTheme.Faint;
+            }
+        } else if (searchChannel == SearchChannel.HomeLink) {
+            inputHint.Text = "支持贴吧个人主页链接或 tb. 开头 portrait（可直接粘贴分享文案）";
+            inputHint.ForeColor = UiTheme.Faint;
+        } else {
+            inputHint.Text = "按百度用户名精确查找（支持纯数字用户名）";
+            inputHint.ForeColor = UiTheme.Faint;
+        }
     }
 
     void SaveForumScroll(int selectedIndex)
@@ -1563,7 +1659,7 @@ internal sealed class DeskWindow : Form
     {
         if (active != null) return;
         try {
-            var input = Feed.Target(target.Text);
+            var input = Feed.Target(target.Text, searchChannel);
             using (var save = new SaveFileDialog { Filter = "回复明细 (*.csv)|*.csv", FileName = "贴吧公开回复_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".csv", OverwritePrompt = false }) {
                 if (save.ShowDialog(this) != DialogResult.OK) return;
                 string path = save.FileName;
