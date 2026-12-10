@@ -12,8 +12,8 @@ android {
         applicationId = "com.tiebadesk.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.1.8-neoncat"
+        versionCode = 11
+        versionName = "1.2.0-neoncat"
     }
 
     buildTypes {

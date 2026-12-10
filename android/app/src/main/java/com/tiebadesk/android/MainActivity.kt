@@ -1,5 +1,6 @@
 package com.tiebadesk.android
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -84,6 +86,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -100,12 +103,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tiebadesk.android.core.ForumGroup
 import com.tiebadesk.android.core.ForumSortMode
@@ -116,9 +121,14 @@ import com.tiebadesk.android.core.TiebaClient
 import com.tiebadesk.android.core.WorkbookReport
 import com.tiebadesk.android.ui.DeskUiState
 import com.tiebadesk.android.ui.DeskViewModel
+import com.tiebadesk.android.ui.FrostedBackdrop
+import com.tiebadesk.android.ui.FrostedBar
+import com.tiebadesk.android.ui.FrostedCard
+import com.tiebadesk.android.ui.FrostedThemeState
 import com.tiebadesk.android.ui.NeonCatTheme
 import com.tiebadesk.android.ui.NeonColors
 import com.tiebadesk.android.ui.StatusTone
+import com.tiebadesk.android.ui.ThemeSettingsSheet
 import com.tiebadesk.android.ui.ViewTab
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -129,8 +139,19 @@ import java.io.FileOutputStream
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        FrostedThemeState.ensureLoaded(this)
         enableEdgeToEdge()
         setContent {
+            val isDark = FrostedThemeState.config.isDark
+            val view = LocalView.current
+            if (!view.isInEditMode) {
+                SideEffect {
+                    val window = (view.context as? Activity)?.window ?: return@SideEffect
+                    val ctrl = WindowCompat.getInsetsController(window, view)
+                    ctrl.isAppearanceLightStatusBars = !isDark
+                    ctrl.isAppearanceLightNavigationBars = !isDark
+                }
+            }
             NeonCatTheme {
                 TiebaDeskApp()
             }
@@ -163,6 +184,7 @@ fun TiebaDeskApp(vm: DeskViewModel = viewModel()) {
     var showExportMenu by remember { mutableStateOf(false) }
     var showNoticeBanner by remember { mutableStateOf(true) }
     var showNoticeDialog by remember { mutableStateOf(!prefs.getBoolean(KEY_NOTICE_SEEN, false)) }
+    var showThemeSheet by remember { mutableStateOf(false) }
     var savedForumsScroll by remember { mutableStateOf<SavedForumsScroll?>(null) }
     var pendingRestoreForums by remember { mutableStateOf(false) }
     var pendingScrollToPosts by remember { mutableStateOf(false) }
@@ -229,6 +251,7 @@ fun TiebaDeskApp(vm: DeskViewModel = viewModel()) {
     BackHandler(
         enabled = selectedReply == null &&
             !showNoticeDialog &&
+            !showThemeSheet &&
             (state.tab == ViewTab.POSTS || state.selectedForum != null)
     ) {
         returnToAllForums()
@@ -318,16 +341,18 @@ fun TiebaDeskApp(vm: DeskViewModel = viewModel()) {
         }
     }
 
-    Scaffold(
-        containerColor = NeonColors.Canvas,
-        topBar = {
-            HeaderBar(
-                isBusy = state.isBusy,
-                hasData = state.records.isNotEmpty(),
-                sortMode = state.sortMode,
-                showExportMenu = showExportMenu,
-                onToggleExportMenu = { showExportMenu = it },
-                onShowNotice = { showNoticeDialog = true },
+    FrostedBackdrop(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                HeaderBar(
+                    isBusy = state.isBusy,
+                    hasData = state.records.isNotEmpty(),
+                    sortMode = state.sortMode,
+                    showExportMenu = showExportMenu,
+                    onToggleExportMenu = { showExportMenu = it },
+                    onOpenTheme = { showThemeSheet = true },
+                    onShowNotice = { showNoticeDialog = true },
                 onOpenCsv = { openCsvLauncher.launch(arrayOf("text/*", "application/octet-stream")) },
                 onRecheck = { vm.recheckGrades() },
                 onExportExcel = {
@@ -460,6 +485,11 @@ fun TiebaDeskApp(vm: DeskViewModel = viewModel()) {
             }
         }
     }
+    }
+
+    if (showThemeSheet) {
+        ThemeSettingsSheet(onDismiss = { showThemeSheet = false })
+    }
 
     if (showNoticeDialog) {
         FreeNoticeDialog(
@@ -551,6 +581,7 @@ private fun HeaderBar(
     sortMode: ForumSortMode,
     showExportMenu: Boolean,
     onToggleExportMenu: (Boolean) -> Unit,
+    onOpenTheme: () -> Unit,
     onShowNotice: () -> Unit,
     onOpenCsv: () -> Unit,
     onRecheck: () -> Unit,
@@ -559,19 +590,16 @@ private fun HeaderBar(
     onShareExcel: () -> Unit,
     onShareCsv: () -> Unit
 ) {
-    Surface(
-        color = NeonColors.Surface,
-        shadowElevation = 0.dp
-    ) {
+    FrostedBar {
         Column(modifier = Modifier.statusBarsPadding()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 NeonCatBadgeIcon(modifier = Modifier.size(34.dp))
-                Spacer(modifier = Modifier.width(9.dp))
+                Spacer(modifier = Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
@@ -584,10 +612,10 @@ private fun HeaderBar(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         PillTag(
                             text = "氖猫版",
-                            fg = NeonColors.Brand,
+                            fg = NeonColors.BrandText,
                             bg = NeonColors.BrandTint,
                             border = NeonColors.BrandBorder
                         )
@@ -601,37 +629,45 @@ private fun HeaderBar(
                     )
                 }
 
-                IconButton(onClick = onShowNotice, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = onOpenTheme, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Palette,
+                        contentDescription = "主题与磨砂设置",
+                        tint = NeonColors.BrandText,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                IconButton(onClick = onShowNotice, modifier = Modifier.size(32.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Campaign,
                         contentDescription = "免费开源公告",
-                        tint = NeonColors.Brand,
-                        modifier = Modifier.size(20.dp)
+                        tint = NeonColors.BrandText,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
-                IconButton(onClick = onOpenCsv, enabled = !isBusy, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = onOpenCsv, enabled = !isBusy, modifier = Modifier.size(32.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.FolderOpen,
                         contentDescription = "打开 CSV",
                         tint = if (!isBusy) NeonColors.InkSoft else NeonColors.Faint,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
-                IconButton(onClick = onRecheck, enabled = !isBusy && hasData, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = onRecheck, enabled = !isBusy && hasData, modifier = Modifier.size(32.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
                         contentDescription = "补查等级",
                         tint = if (!isBusy && hasData) NeonColors.InkSoft else NeonColors.Faint,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
                 Box {
-                    IconButton(onClick = { onToggleExportMenu(true) }, enabled = !isBusy && hasData, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = { onToggleExportMenu(true) }, enabled = !isBusy && hasData, modifier = Modifier.size(32.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.Download,
                             contentDescription = "导出",
                             tint = if (!isBusy && hasData) NeonColors.Emerald else NeonColors.Faint,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                     DropdownMenu(
@@ -645,7 +681,7 @@ private fun HeaderBar(
                         )
                         DropdownMenuItem(
                             text = { Text("导出明细 CSV (.csv)") },
-                            leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null, tint = NeonColors.Brand) },
+                            leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null, tint = NeonColors.BrandText) },
                             onClick = onExportCsv
                         )
                         HorizontalDivider()
@@ -656,7 +692,7 @@ private fun HeaderBar(
                         )
                         DropdownMenuItem(
                             text = { Text("分享 CSV 到其他应用") },
-                            leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null, tint = NeonColors.Brand) },
+                            leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null, tint = NeonColors.BrandText) },
                             onClick = onShareCsv
                         )
                     }
@@ -722,10 +758,8 @@ private fun CollectCard(
         SearchChannel.USERNAME -> "输入百度用户名（精确匹配）"
     }
 
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = NeonColors.Surface,
-        border = BorderStroke(1.dp, NeonColors.Border)
+    FrostedCard(
+        shape = RoundedCornerShape(14.dp)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(
@@ -753,6 +787,7 @@ private fun CollectCard(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(9.dp))
                     .background(NeonColors.SegmentTrack)
+                    .border(1.dp, NeonColors.Border, RoundedCornerShape(9.dp))
                     .padding(3.dp)
             ) {
                 for (ch in SearchChannel.entries) {
@@ -761,8 +796,8 @@ private fun CollectCard(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(7.dp))
-                            .background(if (selected) NeonColors.Surface else Color.Transparent)
-                            .then(if (selected) Modifier.border(1.dp, NeonColors.Border, RoundedCornerShape(7.dp)) else Modifier)
+                            .background(if (selected) NeonColors.SegmentActive else Color.Transparent)
+                            .then(if (selected) Modifier.border(1.dp, NeonColors.BorderStrong, RoundedCornerShape(7.dp)) else Modifier)
                             .clickable(enabled = !state.isBusy) { onChannelChange(ch) }
                             .padding(vertical = 6.dp),
                         contentAlignment = Alignment.Center
@@ -771,7 +806,7 @@ private fun CollectCard(
                             text = ch.label,
                             fontSize = 12.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) NeonColors.Brand else NeonColors.Muted,
+                            color = if (selected) NeonColors.BrandText else NeonColors.Muted,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -802,9 +837,12 @@ private fun CollectCard(
                 },
                 shape = RoundedCornerShape(10.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = NeonColors.Brand,
+                    focusedTextColor = NeonColors.Ink,
+                    unfocusedTextColor = NeonColors.Ink,
+                    cursorColor = NeonColors.BrandText,
+                    focusedBorderColor = NeonColors.BrandText,
                     unfocusedBorderColor = NeonColors.BorderStrong,
-                    focusedContainerColor = NeonColors.Surface,
+                    focusedContainerColor = NeonColors.SurfaceAlt,
                     unfocusedContainerColor = NeonColors.SurfaceAlt
                 ),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -937,11 +975,9 @@ private fun KpiCard(
     badge: String = "",
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    FrostedCard(
         modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
-        color = NeonColors.Surface,
-        border = BorderStroke(1.dp, NeonColors.Border)
+        shape = RoundedCornerShape(12.dp)
     ) {
         Column {
             Box(
@@ -994,10 +1030,8 @@ private fun FilterControlsCard(
     onForumSelect: (String?) -> Unit,
     onOnlyMissingToggle: (Boolean) -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = NeonColors.Surface,
-        border = BorderStroke(1.dp, NeonColors.Border)
+    FrostedCard(
+        shape = RoundedCornerShape(14.dp)
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             // Segmented switcher
@@ -1006,6 +1040,7 @@ private fun FilterControlsCard(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
                     .background(NeonColors.SegmentTrack)
+                    .border(1.dp, NeonColors.Border, RoundedCornerShape(10.dp))
                     .padding(3.dp)
             ) {
                 SegmentItem(
@@ -1087,9 +1122,12 @@ private fun FilterControlsCard(
                 placeholder = { Text("搜索吧名、帖子标题或发言内容", fontSize = 13.sp, color = NeonColors.Faint) },
                 shape = RoundedCornerShape(10.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = NeonColors.Brand,
+                    focusedTextColor = NeonColors.Ink,
+                    unfocusedTextColor = NeonColors.Ink,
+                    cursorColor = NeonColors.BrandText,
+                    focusedBorderColor = NeonColors.BrandText,
                     unfocusedBorderColor = NeonColors.Border,
-                    focusedContainerColor = NeonColors.Surface,
+                    focusedContainerColor = NeonColors.SurfaceAlt,
                     unfocusedContainerColor = NeonColors.SurfaceAlt
                 ),
                 modifier = Modifier.fillMaxWidth()
@@ -1143,6 +1181,8 @@ private fun FilterControlsCard(
                                 onClick = { onOnlyMissingToggle(!state.onlyMissing) },
                                 label = { Text("仅缺等级", fontSize = 12.sp) },
                                 colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = Color.Transparent,
+                                    labelColor = NeonColors.InkSoft,
                                     selectedContainerColor = NeonColors.AmberTint,
                                     selectedLabelColor = NeonColors.Amber
                                 )
@@ -1155,8 +1195,10 @@ private fun FilterControlsCard(
                             onClick = { onForumSelect(null) },
                             label = { Text("全部贴吧", fontSize = 12.sp) },
                             colors = FilterChipDefaults.filterChipColors(
+                                containerColor = Color.Transparent,
+                                labelColor = NeonColors.InkSoft,
                                 selectedContainerColor = NeonColors.BrandTint,
-                                selectedLabelColor = NeonColors.Brand
+                                selectedLabelColor = NeonColors.BrandText
                             )
                         )
                     }
@@ -1166,8 +1208,10 @@ private fun FilterControlsCard(
                             onClick = { onForumSelect(if (state.selectedForum == g.name) null else g.name) },
                             label = { Text("${g.displayName} (${g.replies.size})", fontSize = 12.sp) },
                             colors = FilterChipDefaults.filterChipColors(
+                                containerColor = Color.Transparent,
+                                labelColor = NeonColors.InkSoft,
                                 selectedContainerColor = NeonColors.BrandTint,
-                                selectedLabelColor = NeonColors.Brand
+                                selectedLabelColor = NeonColors.BrandText
                             )
                         )
                     }
@@ -1193,7 +1237,7 @@ private fun SortModePill(
             text = text,
             fontSize = 11.5.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) NeonColors.Brand else NeonColors.Muted,
+            color = if (selected) NeonColors.BrandText else NeonColors.Muted,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
         )
     }
@@ -1209,8 +1253,8 @@ private fun SegmentItem(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) NeonColors.Surface else Color.Transparent)
-            .then(if (selected) Modifier.border(1.dp, NeonColors.Border, RoundedCornerShape(8.dp)) else Modifier)
+            .background(if (selected) NeonColors.SegmentActive else Color.Transparent)
+            .then(if (selected) Modifier.border(1.dp, NeonColors.BorderStrong, RoundedCornerShape(8.dp)) else Modifier)
             .clickable(onClick = onClick)
             .padding(vertical = 8.dp),
         contentAlignment = Alignment.Center
@@ -1219,20 +1263,18 @@ private fun SegmentItem(
             text = text,
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) NeonColors.Brand else NeonColors.Muted
+            color = if (selected) NeonColors.BrandText else NeonColors.Muted
         )
     }
 }
 
 @Composable
 private fun ForumGroupCard(group: ForumGroup, onClick: () -> Unit) {
-    Surface(
+    FrostedCard(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
-        color = NeonColors.Surface,
-        border = BorderStroke(1.dp, NeonColors.Border)
+        shape = RoundedCornerShape(12.dp)
     ) {
         Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(
@@ -1291,13 +1333,11 @@ private fun ForumGroupCard(group: ForumGroup, onClick: () -> Unit) {
 
 @Composable
 private fun ReplyItemCard(reply: ReplyRecord, onClick: () -> Unit) {
-    Surface(
+    FrostedCard(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
-        color = NeonColors.Surface,
-        border = BorderStroke(1.dp, NeonColors.Border)
+        shape = RoundedCornerShape(12.dp)
     ) {
         Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(
@@ -1369,11 +1409,9 @@ private fun ReplyItemCard(reply: ReplyRecord, onClick: () -> Unit) {
 
 @Composable
 private fun EmptyStateCard(hasData: Boolean) {
-    Surface(
+    FrostedCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        color = NeonColors.Surface,
-        border = BorderStroke(1.dp, NeonColors.Border)
+        shape = RoundedCornerShape(14.dp)
     ) {
         Column(
             modifier = Modifier
@@ -1405,7 +1443,7 @@ private fun StatusFooter(state: DeskUiState) {
         StatusTone.WARN -> NeonColors.Amber
         StatusTone.ERROR -> NeonColors.Rose
     }
-    Surface(color = NeonColors.Surface) {
+    FrostedBar {
         Column(modifier = Modifier.navigationBarsPadding()) {
             HorizontalDivider(color = NeonColors.Border, thickness = 1.dp)
             Row(
@@ -1469,7 +1507,7 @@ private fun ReplyDetailSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = NeonColors.Surface
+        containerColor = NeonColors.SurfaceSolid
     ) {
         Column(
             modifier = Modifier
@@ -1598,10 +1636,9 @@ private fun FreeNoticeBanner(
     onCopyRepo: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    Surface(
+    FrostedCard(
         shape = RoundedCornerShape(12.dp),
-        color = NeonColors.BrandTint,
-        border = BorderStroke(1.dp, NeonColors.BrandBorder)
+        accentTint = true
     ) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             Row(
@@ -1613,7 +1650,7 @@ private fun FreeNoticeBanner(
                     Icon(
                         imageVector = Icons.Rounded.Campaign,
                         contentDescription = null,
-                        tint = NeonColors.Brand,
+                        tint = NeonColors.BrandText,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
@@ -1621,7 +1658,7 @@ private fun FreeNoticeBanner(
                         text = "完全免费开源 · 谨防倒卖受骗",
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = NeonColors.Brand
+                        color = NeonColors.BrandText
                     )
                 }
                 IconButton(onClick = onDismiss, modifier = Modifier.size(22.dp)) {
@@ -1650,7 +1687,7 @@ private fun FreeNoticeBanner(
                     text = REPO_URL,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = NeonColors.Brand,
+                    color = NeonColors.BrandText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
@@ -1662,7 +1699,7 @@ private fun FreeNoticeBanner(
                     text = "复制",
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
-                    color = NeonColors.Brand,
+                    color = NeonColors.BrandText,
                     modifier = Modifier.clickable(onClick = onCopyRepo)
                 )
             }
@@ -1678,12 +1715,12 @@ private fun FreeNoticeDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = NeonColors.Surface,
+        containerColor = NeonColors.SurfaceSolid,
         icon = {
             Icon(
                 imageVector = Icons.Rounded.Campaign,
                 contentDescription = null,
-                tint = NeonColors.Brand,
+                tint = NeonColors.BrandText,
                 modifier = Modifier.size(28.dp)
             )
         },
